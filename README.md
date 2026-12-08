@@ -116,7 +116,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.30.0`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.31.0`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -1071,7 +1071,8 @@ it - the same option, and the same meaning, as the app's screensaver clock.
 | `show_value` | `true` | `false` leaves out the big value (and its box), which gives a narrow card's name and state the room. The level stays readable: the light's state line reads `On · 68%`, the cover's `62% open`, the climate card adds `set 21.5°` to its line, the media card's volume is its fill; the long-press sheet keeps its number |
 | `show_icon` | `true` | `false` leaves out the icon box (on the media card, album art is `show_art`'s); the value keeps its corner |
 | `text_background` | `true` | light, cover and media: `false` drops the boxes behind the text in the horizontal layout, so it sits straight on the fill (with its shadow) |
-| `text_color` | white | the name, state line and value, as hex or a colour name (`'#1a1a1a'`, `black`); the icon keeps its colour. Dark text reads only over the fill |
+| `text_color` | white | the name, state line and value, as hex or a colour name (`'#1a1a1a'`, `black`); the icon keeps its colour. Dark text reads only over the fill - or `auto`: dark where the text crosses the fill, white over the empty card, switching exactly at the fill's edge. Made for `fill_style: solid` in a light colour (a pure yellow, say), where white text on the fill would not read |
+| `show_state` | `true` | `false` hides the state line under the name (`On · 68%`, `62% open`, the artist); the fill already shows the level |
 | `long_press_ms` | `500` | |
 | `step` | `5` | the ± buttons in the full-screen control |
 | `haptics` | `true` | fires HA's `haptic` event |

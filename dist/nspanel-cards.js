@@ -48,7 +48,7 @@
  * swiped from somewhere other than that card.
  */
 
-const NSPANEL_VERSION = '0.30.0';
+const NSPANEL_VERSION = '0.31.0';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -351,6 +351,49 @@ const BASE_CSS = `
 .card.noplates.horizontal .value { padding-right: 0; }
 .card.tcol .name, .card.tcol .value { color: var(--ns-tc); }
 .card.tcol .sub { color: var(--ns-tc); opacity: .72; }
+/* show_state: false - no state line under the name; the fill says the level */
+.card.nostate .sub { display: none; }
+
+/* text_color: auto. The text is drawn twice: white as always, and a dark copy
+   inside a box that covers exactly what the fill covers, so the text turns
+   dark where it crosses the fill and stays white over the empty card. Both
+   move by transform alone - the box slides like the fill, the copy inside it
+   slides back by the same amount so the letters stay put - so a drag costs
+   two compositor transforms and no repaint, as the fill itself does. */
+.mclip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--ns-fill-opacity, 1);
+  transform: translate3d(0, calc((1 - var(--ns-fill, 0)) * 100%), 0);
+  transition: transform .18s cubic-bezier(.22,.61,.36,1), opacity .18s linear;
+  will-change: transform;
+}
+.mclip > .content {
+  position: absolute;
+  inset: 0;
+  color: var(--ns-dark, #141414);
+  text-shadow: none;
+  transform: translate3d(0, calc((var(--ns-fill, 0) - 1) * 100%), 0);
+  transition: transform .18s cubic-bezier(.22,.61,.36,1);
+  will-change: transform;
+}
+.mclip.from-top { transform: translate3d(0, calc(var(--ns-fill, 0) * -100%), 0); }
+.mclip.from-top > .content { transform: translate3d(0, calc(var(--ns-fill, 0) * 100%), 0); }
+.card.horizontal .mclip { transform: translate3d(calc((var(--ns-fill, 0) - 1) * 100%), 0, 0); }
+.card.horizontal .mclip > .content { transform: translate3d(calc((1 - var(--ns-fill, 0)) * 100%), 0, 0); }
+.card.horizontal .mclip.from-top { transform: translate3d(calc(var(--ns-fill, 0) * -100%), 0, 0); }
+.card.horizontal .mclip.from-top > .content { transform: translate3d(calc(var(--ns-fill, 0) * 100%), 0, 0); }
+.card.dragging .mclip, .card.dragging .mclip > .content { transition: none; }
+/* the white text's shadow would show as a dark halo round the dark letters;
+   over the empty card it is not needed */
+.card.tsplit .content { text-shadow: none; }
+/* only the words: icons, art, buttons and plates are the white layer's */
+.mclip .icon, .mclip .art, .mclip .presets, .mclip .chip, .mclip button { visibility: hidden; }
+.mclip .hplate, .mclip .value { background: none; }
+.mclip .name, .mclip .value { color: inherit; }
+.mclip .sub { color: inherit; opacity: .72; }
 
 .presets {
   display: flex;
@@ -933,12 +976,43 @@ class NsBaseCard extends HTMLElement {
     const c = this._config;
     return (c.show_icon === false ? ' noicon' : '') +
       (c.text_background === false ? ' noplates' : '') +
-      (c.text_color ? ' tcol' : '');
+      (c.text_color && c.text_color !== 'auto' ? ' tcol' : '') +
+      (c.text_color === 'auto' ? ' tsplit' : '') +
+      (c.show_state === false ? ' nostate' : '');
   }
 
   _applyLook() {
     // through setProperty, not the style attribute: it is the user's string
-    if (this._config.text_color) this._card.style.setProperty('--ns-tc', String(this._config.text_color));
+    const tc = this._config.text_color;
+    if (tc && tc !== 'auto') this._card.style.setProperty('--ns-tc', String(tc));
+    this._mirror = null;
+  }
+
+  /* text_color: auto - the dark copy of the text layer (CSS: .mclip). Made on
+     the first render, once the card has laid itself out (preset buttons and
+     all, so the copy's words land where the white ones are), then kept in
+     step by copying the three bits of text that change. */
+  _syncMirror() {
+    if (this._config.text_color !== 'auto' || !this._card) return;
+    if (!this._mirror) {
+      const content = this._card.querySelector('.content');
+      if (!content) return;
+      const clip = document.createElement('div');
+      const fill = this._card.querySelector('.fill');
+      clip.className = 'mclip' + (fill && fill.classList.contains('from-top') ? ' from-top' : '');
+      const copy = content.cloneNode(true);
+      // the album art is the one bitmap this bundle decodes; never twice
+      copy.querySelectorAll('img').forEach((img) => img.removeAttribute('src'));
+      clip.appendChild(copy);
+      content.after(clip);
+      this._mirror = ['.name', '.sub', '.value']
+        .map((sel) => [content.querySelector(sel), copy.querySelector(sel)])
+        .filter((p) => p[0] && p[1]);
+    }
+    this._mirror.forEach(([from, to]) => {
+      if (to.innerHTML !== from.innerHTML) to.innerHTML = from.innerHTML;
+      if (to.hidden !== from.hidden) to.hidden = from.hidden;
+    });
   }
 
   /* Value currently on screen: the local drag value wins while it is fresh,
@@ -957,6 +1031,7 @@ class NsBaseCard extends HTMLElement {
     this._raf = requestAnimationFrame(() => {
       this._raf = null;
       this._render();
+      this._syncMirror();
       // An open sheet is live: whatever changed on the card - the next track,
       // play turning to pause, a volume set from elsewhere - goes into it too.
       if (_sheet && _sheet.ownedBy(this)) _sheet.update(this._sheetOpts());
@@ -1127,7 +1202,7 @@ class NsPanelLightCard extends NsBaseCard {
   static get defaultOptions() {
     return {
       follow_color: true, fill_direction: 'vertical', fill_style: 'tint', show_value: true,
-      show_icon: true, text_background: true, text_color: null,
+      show_icon: true, text_background: true, text_color: null, show_state: true,
     };
   }
 
@@ -1366,6 +1441,7 @@ class NsPanelCoverCard extends NsBaseCard {
     return {
       fill_direction: 'vertical', fill_style: 'tint',
       show_icon: true, text_background: true, text_color: null, show_value: true,
+      show_state: true,
     };
   }
 
@@ -3533,7 +3609,7 @@ class NsPanelClimateCard extends NsBaseCard {
   static get defaultOptions() {
     return {
       step: 0.5, more_info: true, min: null, max: null,
-      show_icon: true, text_color: null, show_value: true,
+      show_icon: true, text_color: null, show_value: true, show_state: true,
     };
   }
   static get defaultPresets() {
@@ -3809,7 +3885,7 @@ class NsPanelMediaCard extends NsBaseCard {
       show_art: true, show_transport: true, more_info: false,
       fill_direction: 'vertical', fill_style: 'tint',
       show_icon: true, text_background: true, text_color: null, show_value: true,
-      volume_zoom: 0, volume_zoom_below: 25,
+      show_state: true, volume_zoom: 0, volume_zoom_below: 25,
       tap_entity: null, tap_service: null, tap_data: null,
     };
   }
@@ -5387,7 +5463,7 @@ const EDITOR_LABELS = {
   show_value: 'Show the value',
   show_icon: 'Show the icon',
   text_background: 'Boxes behind the text (horizontal)',
-  text_color: 'Text colour (hex or name, blank = white)',
+  text_color: 'Text colour (hex, name or auto; blank = white)',
   fill_direction: 'Fill direction',
   fill_style: 'Fill style',
   clock_size: 'Clock digits (px, 24-160)',
@@ -5763,6 +5839,7 @@ const CLIMATE_SCHEMA = SHARED_SCHEMA.concat([
     name: '', type: 'grid', schema: [
       { name: 'show_value', selector: { boolean: {} } },
       { name: 'show_icon', selector: { boolean: {} } },
+      { name: 'show_state', selector: { boolean: {} } },
     ],
   },
   { name: 'text_color', selector: { text: {} } },
@@ -5790,6 +5867,7 @@ const FILL_SCHEMA = [
       { name: 'show_value', selector: { boolean: {} } },
       { name: 'show_icon', selector: { boolean: {} } },
       { name: 'text_background', selector: { boolean: {} } },
+      { name: 'show_state', selector: { boolean: {} } },
     ],
   },
   { name: 'text_color', selector: { text: {} } },
