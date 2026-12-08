@@ -51,7 +51,7 @@
  * swiped from somewhere other than that card.
  */
 
-const NSPANEL_VERSION = '0.32.0';
+const NSPANEL_VERSION = '0.32.1';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -5740,9 +5740,14 @@ const GRAPH_VIEW_CSS = `
   letter-spacing: 0; color: var(--ns-muted); }
 .gdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .x {
-  width: 56px; height: 56px; flex: none; border: 0; border-radius: 16px;
-  background: rgba(255,255,255,.10); color: #f2f4f7; font-size: 30px; line-height: 56px;
+  width: 80px; height: 80px; flex: none; border: 0; padding: 0;
+  border-radius: 50%;
+  background: rgba(242,244,247,.14); color: #f2f4f7;
+  display: flex; align-items: center; justify-content: center;
+  transition: transform .1s ease-out;
 }
+.x svg { width: 42px; height: 42px; fill: currentColor; }
+.x:active { transform: scale(.95); }
 .plot { position: relative; flex: 1; min-height: 0; border-radius: 14px;
   background: rgba(255,255,255,.03); overflow: hidden; }
 .plot svg { display: block; width: 100%; height: 100%; }
@@ -5791,7 +5796,7 @@ class NsGraphView extends HTMLElement {
         <div class="top">
           <div class="ttl"><div class="tname"></div><div class="tval"></div><div class="trange"></div>
             <div class="tmulti"></div></div>
-          <button class="x" aria-label="Close">×</button>
+          <button class="x" aria-label="Close">${SVG_CLOSE}</button>
         </div>
         <div class="plot">${GRAPH_SVG}<div class="empty" hidden></div></div>
         <div class="axis"></div>
