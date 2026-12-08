@@ -51,7 +51,7 @@
  * swiped from somewhere other than that card.
  */
 
-const NSPANEL_VERSION = '0.32.1';
+const NSPANEL_VERSION = '0.32.2';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -4044,10 +4044,14 @@ const KEYPAD_CSS = `
 .hint { font-size: 15px; color: #98a1b0; font-weight: 500; }
 .hint.wrong { color: #f87171; }
 .x {
-  width: 56px; height: 56px; flex: none; border: 0; border-radius: 16px;
-  background: rgba(255,255,255,.10); color: #fff; font-size: 24px; line-height: 1;
+  width: 80px; height: 80px; flex: none; border: 0; padding: 0; border-radius: 50%;
+  background: rgba(242,244,247,.14); color: #f2f4f7;
+  display: flex; align-items: center; justify-content: center;
+  transition: transform .1s ease-out;
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
+.x svg { width: 42px; height: 42px; fill: currentColor; }
+.x:active { transform: scale(.95); }
 .dots { height: 28px; display: flex; justify-content: center; align-items: center; gap: 12px; flex: none; }
 .dot { width: 14px; height: 14px; border-radius: 50%; background: rgba(255,255,255,.18); }
 .dot.on { background: var(--ns-accent); }
@@ -4084,7 +4088,7 @@ class NsKeypad extends HTMLElement {
       <div class="wrap">
         <div class="head">
           <div style="flex:1;min-width:0"><div class="title"></div><div class="hint"></div></div>
-          <button class="x" aria-label="Close">&#10005;</button>
+          <button class="x" aria-label="Close">${SVG_CLOSE}</button>
         </div>
         <input class="t" type="password" inputmode="text" autocomplete="off">
         <div class="dots"></div>
