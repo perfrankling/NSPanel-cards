@@ -1,0 +1,391 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Card regression tests</title>
+<style>body{margin:0;background:#0b0d10;color:white;font:16px sans-serif}#fixture{width:480px}#result{white-space:pre-wrap}</style>
+<div id="fixture"></div><pre id="result">Running</pre>
+<script src="../dist/nspanel-cards.js"></script>
+<script>
+// Fake HA only: commands and more-info events stay in this page.
+if (!customElements.get('ha-icon')) customElements.define('ha-icon', class extends HTMLElement {});
+const fixture = document.querySelector('#fixture');
+const calls = [], opened = [], results = [];
+const assert = (ok, message) => { if (!ok) throw new Error(message); };
+let card;
+// Headless virtual time does not run animation frames, so finish a pending render by hand.
+const wait = (ms) => new Promise((resolve) => setTimeout(() => {
+  if (card && card._raf !== null && card._raf !== undefined) {
+    cancelAnimationFrame(card._raf); card._raf = null; card._render();
+  }
+  resolve();
+}, ms));
+const STATES = {
+  'media_player.m': {entity_id:'media_player.m', state:'playing', attributes:{friendly_name:'Radio', volume_level:.4, supported_features:16437}},
+  'climate.c': {entity_id:'climate.c', state:'heat', attributes:{friendly_name:'Hall', temperature:21.5, min_temp:7, max_temp:35, current_temperature:20, hvac_modes:['off','heat']}},
+  'script.s': {entity_id:'script.s', state:'off', attributes:{friendly_name:'Go'}},
+  'binary_sensor.leak': {entity_id:'binary_sensor.leak', state:'on', attributes:{friendly_name:'Leak'}},
+  'binary_sensor.door': {entity_id:'binary_sensor.door', state:'off', attributes:{friendly_name:'Door'}},
+};
+async function mount(tag, config) {
+  if (typeof _sheet !== 'undefined' && _sheet && _sheet.parentNode) _sheet.remove();
+  fixture.replaceChildren(); calls.length = 0; opened.length = 0;
+  card = document.createElement(tag);
+  card.setConfig({haptics: false, ...config});
+  card.addEventListener('hass-more-info', (e) => opened.push(e.detail.entityId));
+  fixture.append(card);
+  card.hass = {states: STATES, callService: (domain, service, data) => {calls.push(service); return Promise.resolve();}};
+  await wait(40);
+}
+const sheetOpen = () => !!sheet().parentNode && sheet()._wrap.classList.contains('in');
+async function test(name, run) {
+  try {await run(); results.push({name, passed:true});}
+  catch (e) {results.push({name, passed:false, error:e.message});}
+}
+async function run() {
+  await test('a zero channel stays zero', () => {
+    assert(tintStops('#0000ff').weak === 'rgba(0,0,255,.34)', tintStops('#0000ff').weak);
+    assert(tintStops('#ff0000').weak === 'rgba(255,0,0,.34)', tintStops('#ff0000').weak);
+    assert(tintStops('#000').weak === 'rgba(0,0,0,.34)', tintStops('#000').weak);
+    assert(tintStops('b74093').weak === 'rgba(183,64,147,.34)', tintStops('b74093').weak);
+  });
+  await test('rubbish still falls back to the default tint', () => {
+    assert(tintStops('nope').weak === 'rgba(255,183,74,.34)', tintStops('nope').weak);
+  });
+  await test('a hex without # becomes a colour; names are left alone', () => {
+    assert(cssColor('b74093') === '#b74093', cssColor('b74093'));
+    assert(cssColor('#b74093') === '#b74093', cssColor('#b74093'));
+    assert(cssColor('fff') === '#fff', cssColor('fff'));
+    assert(cssColor('red') === 'red', cssColor('red'));
+  });
+  await test('button colour without # reaches the label', async () => {
+    await mount('nspanel-button-card', {buttons:[{entity:'script.s', color:'b74093'}]});
+    const btn = card.shadowRoot.querySelector('.btn');
+    assert(btn.style.getPropertyValue('--ns-accent') === '#b74093', btn.style.getPropertyValue('--ns-accent'));
+  });
+  await test('climate sheet shows degrees while the others keep percent', async () => {
+    await mount('nspanel-climate-card', {entity:'climate.c'});
+    card._openSheet();
+    await wait(30);
+    assert(sheet()._tval.textContent === '21.5°', sheet()._tval.textContent);
+    sheet().setValue(0);
+    assert(sheet()._tval.textContent === '7.0°', sheet()._tval.textContent);
+    sheet().close();
+    await mount('nspanel-media-card', {entity:'media_player.m'});
+    card._openSheet();
+    await wait(30);
+    assert(sheet()._tval.textContent === '40%', sheet()._tval.textContent);
+    sheet().close();
+  });
+  await test('a tap that opens the sheet does not close it again', async () => {
+    await mount('nspanel-media-card', {entity:'media_player.m', tap:'sheet'});
+    let closes = 0;
+    const close = sheet().close;
+    sheet().close = function () { closes++; return close.call(this); };
+    card._onTap();
+    await wait(30);
+    sheet()._head.click();
+    await wait(30);
+    assert(closes === 0, 'the opening click closed the sheet');
+    await wait(400);
+    sheet()._head.click();
+    await wait(30);
+    delete sheet().close;
+    assert(closes === 1, 'a later tap on the title strip should close it');
+  });
+  await test('media tap defaults to play/pause, more_info still means the dialog', async () => {
+    await mount('nspanel-media-card', {entity:'media_player.m'});
+    card._onTap();
+    assert(calls.join() === 'media_play_pause' && !opened.length, 'default tap');
+    await mount('nspanel-media-card', {entity:'media_player.m', more_info:true});
+    card._onTap();
+    assert(!calls.length && opened.join() === 'media_player.m', 'more_info tap');
+  });
+  await test('media tap and long_press take every action, tap beats more_info', async () => {
+    await mount('nspanel-media-card', {entity:'media_player.m', tap:'none', more_info:true});
+    card._onTap();
+    assert(!calls.length && !opened.length, 'tap none');
+    await mount('nspanel-media-card', {entity:'media_player.m', long_press:'more_info'});
+    card._longPress();
+    assert(opened.join() === 'media_player.m' && card._longPressActs(), 'hold more_info');
+    await mount('nspanel-media-card', {entity:'media_player.m', long_press:'play_pause'});
+    card._longPress();
+    assert(calls.join() === 'media_play_pause', 'hold play_pause');
+    await mount('nspanel-media-card', {entity:'media_player.m', long_press:'none'});
+    card._longPress();
+    assert(!calls.length && !opened.length && !card._longPressActs(), 'hold none');
+  });
+  await test('feedback_ms 0 is no tick, per button or on the card', async () => {
+    await mount('nspanel-button-card', {buttons:[
+      {entity:'script.s', name:'a'}, {entity:'script.s', name:'b', feedback_ms:0},
+    ]});
+    const [a, b] = card._btns;
+    card._press(b);
+    await wait(30);
+    assert(!b.fired && !b.el.classList.contains('hot') && calls.length === 1, 'per-button 0 still ticked');
+    card._press(a);
+    await wait(30);
+    assert(a.fired && a.el.classList.contains('hot'), 'the other button lost its tick');
+    await mount('nspanel-button-card', {feedback_ms:0, buttons:[{entity:'script.s'}]});
+    card._press(card._btns[0]);
+    await wait(30);
+    assert(!card._btns[0].fired && calls.length === 1, 'card-level 0 still ticked');
+    await mount('nspanel-button-card', {feedback_ms:0, buttons:[{entity:'script.s', feedback_ms:50}]});
+    card._press(card._btns[0]);
+    assert(card._btns[0].fired, 'a button setting should beat the card');
+    await wait(120);
+    assert(!card._btns[0].fired, 'the per-button time was not used');
+  });
+  await test('status colours show on a problem and stay off a normal tile', async () => {
+    await mount('nspanel-status-card', {entities:[
+      {entity:'binary_sensor.leak', color:'ff5252', background:'#3a1010'},
+      {entity:'binary_sensor.door', color:'#ffd166'},
+    ]});
+    const [leak, door] = card._tiles;
+    await wait(30);
+    assert(leak.el.classList.contains('alert') && !door.el.classList.contains('alert'), 'alert state');
+    assert(getComputedStyle(leak.icon).color === 'rgb(255, 82, 82)', getComputedStyle(leak.icon).color);
+    assert(getComputedStyle(leak.name).color === 'rgb(255, 82, 82)', getComputedStyle(leak.name).color);
+    assert(getComputedStyle(leak.el).backgroundColor === 'rgb(58, 16, 16)', getComputedStyle(leak.el).backgroundColor);
+    assert(getComputedStyle(door.icon).color !== 'rgb(255, 209, 102)', 'a normal tile was coloured');
+    assert(getComputedStyle(door.name).color !== 'rgb(255, 209, 102)', 'a normal name was coloured');
+  });
+  await test('the editors carry the new options', () => {
+    const flat = (rows, out = []) => { rows.forEach((r) => (r.type === 'grid' ? flat(r.schema, out) : out.push(r))); return out; };
+    const media = flat(MEDIA_SCHEMA);
+    assert(media.some((r) => r.name === 'tap'), 'tap');
+    const hold = media.find((r) => r.name === 'long_press');
+    assert(hold.selector.select.options.some((o) => o.value === 'more_info'), 'long_press options');
+    assert(flat(LIGHT_SCHEMA).find((r) => r.name === 'long_press').selector.select.options.length === 2, 'other cards changed');
+    assert(BUTTON_SCHEMA.find((r) => r.name === 'buttons').selector.object.fields.feedback_ms, 'button field');
+    const status = STATUS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields;
+    assert(status.color && status.background, 'status fields');
+    assert(flat(SENSOR_SCHEMA).some((r) => r.name === 'tap_action'), 'sensor tap_action');
+    assert(SENSORS_SCHEMA.some((r) => r.name === 'tap_action'), 'sensors tap_action');
+    assert(SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields.tap_action,
+      'sensors item tap_action');
+    const cal = CALENDAR_SCHEMA.find((r) => r.name === 'colors').selector.object.fields;
+    assert(cal.match && cal.color && cal.background, 'calendar colour fields');
+  });
+  // The recording hass for tap_action: domain, service and data, not just the service.
+  const full = [];
+  const recordFull = () => {
+    full.length = 0;
+    card.hass = {states: STATES, callService: (d, s, data) => {
+      full.push(`${d}.${s} ${JSON.stringify(data)}`); return Promise.resolve();
+    }};
+  };
+  await test('sensors: an entry\'s tap_action wins, the card\'s covers the rest', async () => {
+    await mount('nspanel-sensors-card', {
+      tap_action: {action: 'toggle'},
+      entities: [
+        {entity: 'binary_sensor.leak', tap_action: {action: 'perform-action',
+          perform_action: 'switch.toggle', target: {entity_id: 'switch.radiator'}}},
+        'binary_sensor.door',
+      ],
+    });
+    recordFull();
+    const cells = card.shadowRoot.querySelectorAll('.cell');
+    cells[0].click();
+    cells[1].click();
+    assert(full[0] === 'switch.toggle {"entity_id":"switch.radiator"}', full[0]);
+    assert(full[1] === 'homeassistant.toggle {"entity_id":"binary_sensor.door"}', full[1]);
+    assert(opened.length === 0, 'more-info opened as well');
+  });
+  await test('sensors: without a tap_action it is more-info, and more_info: false is nothing', async () => {
+    await mount('nspanel-sensors-card', {entities: ['binary_sensor.door',
+      {entity: 'binary_sensor.leak', tap_action: {action: 'call-service', service: 'script.turn_on',
+        data: {entity_id: 'script.s'}}}]});
+    recordFull();
+    const cells = card.shadowRoot.querySelectorAll('.cell');
+    cells[0].click();
+    cells[1].click();
+    assert(opened.join() === 'binary_sensor.door', opened.join());
+    assert(full.join() === 'script.turn_on {"entity_id":"script.s"}', full.join());
+    await mount('nspanel-sensors-card', {more_info: false, entities: ['binary_sensor.door']});
+    card.shadowRoot.querySelector('.cell').click();
+    assert(opened.length === 0, 'more_info: false still opened it');
+  });
+  await test('sensor: tap_action on the card, none silences it', async () => {
+    await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'toggle'}});
+    recordFull();
+    card._card.click();
+    assert(full.join() === 'homeassistant.toggle {"entity_id":"binary_sensor.door"}', full.join());
+    await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'none'}});
+    recordFull();
+    card._card.click();
+    assert(!full.length && !opened.length, 'none still did something');
+  });
+  // calendar: dates as local days, relative to now
+  const ymd = (n) => { const d = new Date(); d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const calHass = (events, opts = {}) => ({
+    states: Object.assign({}, STATES, opts.states || {}),
+    callService: () => Promise.resolve(),
+    connection: opts.noSub ? undefined : { subscribeMessage(cb, msg) {
+      calHass.asked.push(msg);
+      if (opts.refuse) return Promise.reject(new Error('unknown_command'));
+      setTimeout(() => cb({ events: events[msg.entity_id] || [] }), 5);
+      return Promise.resolve(() => { calHass.released.push(msg.entity_id); });
+    } },
+    callApi: opts.rest ? (method, path) => { calHass.rest.push(path);
+      return Promise.resolve(events[path.split('?')[0].slice('calendars/'.length)] || []); } : undefined,
+  });
+  const resetCal = () => { calHass.asked = []; calHass.released = []; calHass.rest = []; };
+  // like mount(), but the calendar's own hass is the first one it sees, as in HA
+  const calMount = async (config, hass) => {
+    fixture.replaceChildren(); opened.length = 0;
+    card = document.createElement('nspanel-calendar-card');
+    card.setConfig(config);
+    card.addEventListener('hass-more-info', (e) => opened.push(e.detail.entityId));
+    card.hass = hass;
+    fixture.append(card);
+    await wait(60);
+  };
+  const rowsOf = () => [...card.shadowRoot.querySelectorAll('.ev')].map((r) =>
+    [r.querySelector('.ed').textContent, r.querySelector('.es').textContent, r.querySelector('.et').textContent]);
+  await test('calendar: an all-day date is a local day, not UTC midnight', () => {
+    const p = parseCalDate('2026-12-10');
+    assert(p.day && new Date(p.t).getDate() === 10 && new Date(p.t).getHours() === 0, JSON.stringify(p));
+    const q = parseCalDate({ dateTime: '2026-12-10T08:30:00+01:00' });
+    assert(!q.day && q.t === Date.parse('2026-12-10T08:30:00+01:00'), 'dateTime');
+    const r = parseCalDate('2026-12-10 08:30:00');
+    assert(new Date(r.t).getHours() === 8 && new Date(r.t).getMinutes() === 30, 'state attribute form');
+  });
+  await test('calendar: merged, sorted, grouped by day, first colour rule wins', async () => {
+    resetCal();
+    const later = new Date(); later.setDate(later.getDate() + 1); later.setHours(15, 30, 0, 0);
+    await calMount({ entities: ['calendar.a', { entity: 'calendar.b', name: 'Fam' }],
+      colors: [{ match: 'bio', color: '#4ade80', background: '#12301c' }, { match: 'abfall', color: 'ff0000' },
+        { match: 'Papier (blau', color: '#00f' }] }, calHass({
+      'calendar.a': [{ summary: 'Bioabfall', start: ymd(1), end: ymd(2) },
+        { summary: 'Papier (blau)', start: ymd(3), end: ymd(4) },
+        { summary: 'Gone', start: ymd(-2), end: ymd(0) }],
+      'calendar.b': [{ summary: 'Dentist', start: later.toISOString(), end: new Date(+later + 3600000).toISOString() }],
+    }));
+    const rows = rowsOf();
+    assert(calHass.asked.length === 2 && calHass.asked[0].type === 'calendar/event/subscribe', JSON.stringify(calHass.asked));
+    assert(rows.length === 3, JSON.stringify(rows));
+    assert(rows[0][0] === 'Tomorrow' && rows[0][1] === 'Bioabfall' && rows[0][2] === 'All day', JSON.stringify(rows[0]));
+    assert(rows[1][0] === '' && rows[1][1] === 'Dentist' && rows[1][2] === '15:30 · Fam', JSON.stringify(rows[1]));
+    assert(rows[2][1] === 'Papier (blau)', 'a bad regex is plain text');
+    const first = card.shadowRoot.querySelector('.ev');
+    assert(first.style.getPropertyValue('--ev-text') === '#4ade80', first.style.getPropertyValue('--ev-text'));
+    assert(first.style.getPropertyValue('--ev-bg') === '#12301c', 'background');
+    assert(card.shadowRoot.querySelectorAll('.ev')[2].style.getPropertyValue('--ev-text') === '#00f', 'third rule');
+    card.shadowRoot.querySelector('.ev').click();
+    assert(opened.join() === 'calendar.a', 'tap opens the calendar');
+    fixture.replaceChildren();
+    assert(calHass.released.length === 2, 'leaving the page released the subscriptions');
+  });
+  await test('calendar: an ongoing event says until; summaries are text, never markup', async () => {
+    resetCal();
+    const now = Date.now();
+    await calMount({ entities: ['calendar.a'], hour_24: false }, calHass({ 'calendar.a': [{ summary: '<b>x</b>',
+      start: new Date(now - 3600000).toISOString(), end: new Date(now + 3600000).toISOString() }] }));
+    const row = rowsOf()[0];
+    const end = new Date(now + 3600000);
+    const h = end.getHours() % 12 || 12;
+    assert(row[0] === 'Today' && row[1] === '<b>x</b>', JSON.stringify(row));
+    assert(row[2] === `until ${h}:${String(end.getMinutes()).padStart(2, '0')}${end.getHours() < 12 ? 'am' : 'pm'}`, row[2]);
+    assert(!card.shadowRoot.querySelector('.es b'), 'markup was parsed');
+  });
+  await test('calendar: an old core falls back to REST, no API at all to the state', async () => {
+    resetCal();
+    await calMount({ entities: ['calendar.a'] }, calHass({ 'calendar.a': [{ summary: 'Via REST', start: { date: ymd(2) }, end: { date: ymd(3) } }] },
+      { refuse: true, rest: true }));
+    assert(calHass.rest.length === 1 && calHass.rest[0].indexOf('calendars/calendar.a?start=') === 0, calHass.rest.join());
+    assert(rowsOf()[0][1] === 'Via REST', JSON.stringify(rowsOf()));
+    resetCal();
+    await calMount({ entities: ['calendar.a'] }, calHass({}, { noSub: true, states: { 'calendar.a': { entity_id: 'calendar.a', state: 'off',
+      attributes: { message: 'From state', start_time: ymd(1) + ' 07:30:00', end_time: ymd(1) + ' 08:00:00', all_day: false } } } }));
+    const r = rowsOf();
+    assert(r.length === 1 && r[0][1] === 'From state' && r[0][2] === '07:30', JSON.stringify(r));
+  });
+  await test('calendar: nothing coming up says so, in the user\'s language', async () => {
+    resetCal();
+    const h = calHass({ 'calendar.a': [] });
+    h.language = 'de';
+    await calMount({ entities: ['calendar.a'] }, h);
+    const empty = card.shadowRoot.querySelector('.calempty');
+    assert(!empty.hidden && empty.textContent.trim() === 'Keine Termine', empty.textContent);
+  });
+  // Issue 17: a forecast taken hours ago still began with hours that are over.
+  const H = 3600000;
+  const hourStart = (t) => { const d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime(); };
+  const slot = (t, temperature) => ({ datetime: new Date(t).toISOString(), condition: 'sunny', temperature });
+  const fcLabels = () => [...card.shadowRoot.querySelectorAll('.fc .dd')].map((e) => e.textContent);
+  const hh = (t) => String(new Date(t).getHours()).padStart(2, '0');
+  await test('weather: hours that are over are left out, and the strip moves on by itself', async () => {
+    const h0 = hourStart(Date.now());
+    STATES['weather.w'] = { entity_id: 'weather.w', state: 'sunny', attributes: { friendly_name: 'Home', temperature: 10,
+      forecast: [-2, -1, 0, 1, 2, 3].map((n) => slot(h0 + n * H, 10 + n)) } };
+    await mount('nspanel-weather-card', { entity: 'weather.w', forecast_type: 'hourly', forecast_count: 3 });
+    assert(fcLabels().join() === [hh(h0), hh(h0 + H), hh(h0 + 2 * H)].join(), fcLabels().join());
+    assert(card._fcDue === h0 + H && card._fcTimer, 'no timer to the next hour: ' + card._fcDue);
+    const real = Date.now;
+    Date.now = () => h0 + H + 1;
+    try { card._render(); } finally { Date.now = real; }
+    assert(fcLabels()[0] === hh(h0 + H), fcLabels().join());
+    fixture.replaceChildren();
+    assert(!card._fcTimer, 'the timer outlived the card');
+  });
+  await test('weather: a day is shown until midnight', async () => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const day = (n) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + n, 1).getTime();
+    STATES['weather.w'] = { entity_id: 'weather.w', state: 'sunny', attributes: { friendly_name: 'Home', temperature: 10,
+      forecast: [slot(day(-1), 1), slot(day(0), 2), slot(day(1), 3)] } };
+    await mount('nspanel-weather-card', { entity: 'weather.w' });
+    const temps = [...card.shadowRoot.querySelectorAll('.fc .dt')].map((e) => e.textContent);
+    assert(temps.join() === '2,3', temps.join());
+  });
+  // Issue 19: the forecast alone, so the provider's temperature does not argue with a sensor.
+  await test('weather: show_current false leaves the forecast and the title', async () => {
+    await mount('nspanel-weather-card', { entity: 'weather.w', show_current: false });
+    const root = card.shadowRoot;
+    const shown = (sel) => getComputedStyle(root.querySelector(sel)).display !== 'none';
+    assert(!shown('.row') && !shown('.sub'), 'current conditions still shown');
+    assert(shown('.name') && shown('.fc') && root.querySelectorAll('.fc .d').length === 2, 'forecast or title missing');
+    // the heights the README gives are enough
+    for (const [height, rain] of [[160, false], [180, true]]) {
+      await mount('nspanel-weather-card', { entity: 'weather.w', show_current: false, height, show_precipitation: rain });
+      const c = card.shadowRoot.querySelector('.content');
+      assert(c.scrollHeight <= c.clientHeight, `overflows at ${height}: ${c.scrollHeight} > ${c.clientHeight}`);
+    }
+    await mount('nspanel-weather-card', { entity: 'weather.w' });
+    assert(shown('.row') && shown('.sub'), 'current conditions gone by default');
+  });
+  // Issue 18: the still is HA's own entity_picture, never a URL with a token put together here.
+  await test('camera: the still is the entity_picture HA gives, at the card\'s size', async () => {
+    STATES['camera.k'] = { entity_id: 'camera.k', state: 'idle', attributes: { friendly_name: 'Door',
+      access_token: 'abc', entity_picture: '/api/camera_proxy/camera.k?token=abc' } };
+    await mount('nspanel-camera-card', { entity: 'camera.k', height: 200 });
+    card._visible = true; card._waiting = false; card._poll();
+    const src = card._img.getAttribute('src') || '';
+    assert(src.indexOf('/api/camera_proxy/camera.k?token=abc&width=') === 0 && /&height=\d+&t=\d+$/.test(src), src);
+    STATES['camera.k'] = { entity_id: 'camera.k', state: 'idle', attributes: { friendly_name: 'Door' } };
+    await mount('nspanel-camera-card', { entity: 'camera.k', height: 200 });
+    card._visible = true; card._waiting = false; card._poll();
+    assert(!card._img.getAttribute('src'), 'asked for a still without a picture: ' + card._img.getAttribute('src'));
+    fixture.replaceChildren();
+  });
+  // Last: once home-assistant is defined it stays defined, and every tap goes to HA.
+  await test('inside Home Assistant the action is handed to HA as hass-action', async () => {
+    customElements.define('home-assistant', class extends HTMLElement {});
+    const action = {action: 'perform-action', perform_action: 'switch.toggle'};
+    await mount('nspanel-sensors-card', {entities: [{entity: 'binary_sensor.door', tap_action: action}]});
+    recordFull();
+    let got = null;
+    card.addEventListener('hass-action', (e) => { got = e.detail; });
+    card.shadowRoot.querySelector('.cell').click();
+    assert(got && got.action === 'tap', 'no hass-action');
+    assert(got.config.entity === 'binary_sensor.door' && got.config.tap_action === action,
+      JSON.stringify(got.config));
+    assert(!full.length, 'called the service itself as well');
+  });
+  document.querySelector('#result').textContent = JSON.stringify(results, null, 2);
+  document.documentElement.dataset.testStatus = results.every((r) => r.passed) ? 'passed' : 'failed';
+}
+run().catch((e) => {
+  document.documentElement.dataset.testStatus = 'failed';
+  document.querySelector('#result').textContent = e.stack;
+});
+</script>

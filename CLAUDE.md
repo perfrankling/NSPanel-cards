@@ -19,12 +19,14 @@ Cards, in two families:
   `nspanel-climate-card`, `nspanel-media-card`. Gesture engine, echo window, one entity each.
   What the drag sets differs per card: brightness, position, target temperature, volume.
 - **Information** (`NsInfoCard`): `nspanel-sensor-card`, `nspanel-sensors-card`,
-  `nspanel-status-card`, `nspanel-weather-card`, `nspanel-clock-card`, `nspanel-graph-card`.
-  Read-only, often several entities, tap opens more-info. The graph card, the sensor card and
-  each reading of the sensors card open the full-screen graph (`ns-graph-view`) on a
-  long-press. Graph data is HA's statistics (`recorder/statistics_during_period`), asked for
-  only while on screen, with recorded history as the fallback for sensors without a
-  state_class; `wsCall` reaches HA, the kiosk socket and the bench mock alike.
+  `nspanel-status-card`, `nspanel-weather-card`, `nspanel-clock-card`, `nspanel-graph-card`,
+  `nspanel-calendar-card`. Read-only, often several entities, tap opens more-info (or the
+  card's `tap_action`). The graph card, the sensor card and each reading of the sensors card
+  open the full-screen graph (`ns-graph-view`) on a long-press. Graph data is HA's statistics
+  (`recorder/statistics_during_period`), asked for only while on screen, with recorded history
+  as the fallback for sensors without a state_class; `wsCall` reaches HA, the kiosk socket and
+  the bench mock alike. The calendar card fetches too: `calendar/event/subscribe` per
+  calendar, the REST endpoint on cores before 2026.5, the state's next event with neither.
 - **Actions** (`NsInfoCard` too, since it needs the multi-entity diff and the timers but no
   drag): `nspanel-button-card`. Scenes, scripts, automations. `nspanel-switch-card`: the
   same grid for switches, input booleans and fans, but reflecting state, with the tap
@@ -106,9 +108,9 @@ Verify a change with:
 node --check dist/nspanel-cards.js
 ```
 
-That is the only automated check that exists (CI runs it plus HACS validation). There is no
-test suite; behaviour is verified by loading the card on a real panel, or in `dev/bench.html`
-(see below).
+CI runs that plus HACS validation and three regression pages in headless Chrome, which need no
+npm and no Home Assistant: `python dev/check-{switch,light,card}-tests.py --browser <chrome>`.
+Anything those do not cover is verified on a real panel, or in `dev/bench.html` (see below).
 
 ## The hardware constraint drives every decision
 

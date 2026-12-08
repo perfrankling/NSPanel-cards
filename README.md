@@ -65,6 +65,7 @@ It starts with installing these cards.
 | `custom:nspanel-status-card` | Doors, windows, locks, leaks. Quiet when all is well; with `only_problems` the usual state of the card is empty. |
 | `custom:nspanel-weather-card` | Current conditions and a short forecast. |
 | `custom:nspanel-clock-card` | Time, date, and an optional line from any entity. For the page a panel idles on. |
+| `custom:nspanel-calendar-card` | What is coming up from one or more calendars — bin days, birthdays — with colours picked by the event's title. |
 | `custom:nspanel-probe-card` | Diagnostics. Prints viewport, devicePixelRatio, WebView version and CSS feature support, read straight off the glass. |
 
 ## Gestures
@@ -73,7 +74,7 @@ It starts with installing these cards.
 | --- | --- |
 | **Tap** | Toggle. On a moving cover, stop. |
 | **Drag up / down** | Adjust, relative to the current value. The full card height is the full range. |
-| **Long-press** (500 ms) | Full-screen control: an absolute slider, big ± steps, preset and action buttons. It stays live while open: a new track, play turning to pause, a change from elsewhere all show. |
+| **Long-press** (500 ms) | Full-screen control: a tall slider you drag or tap anywhere on, the value in large type, one − / + button, and the presets and actions as big buttons. It stays open and live while you use it: a new track, play turning to pause, a change from elsewhere all show, and no button closes it. The round close button at the top or a tap on the title strip closes it, and it closes itself after 30 seconds untouched. A cover that can tilt gets a second track for the tilt; a player that can mute gets a mute button above the +, and a tap on its track mutes. |
 | **Drag sideways** | Released back to the page, so a swipe card still changes page. |
 
 A light, cover or media card with `fill_direction: horizontal` turns the drags around: it
@@ -81,10 +82,25 @@ fills from the left, adjusts on a sideways drag, and releases the vertical one i
 that starts on that card adjusts it rather than changing page, so swipe from another card or
 the gap between them.
 
-<img src="docs/images/sheet.png" alt="The long-press control: a full-screen absolute slider at 68%, big plus and minus buttons, preset buttons and a turn-off button" width="300">
+<img src="docs/images/sheet.png" alt="The long-press control: a tall amber slider at 68% on the left; on the right 68% in large type, a minus and plus button, and Low, Dinner, Full and Turn off as tiles; a round close button top right" width="300">
 
 Gestures apply to the control cards. The information cards are read-only: a tap opens HA's
-more-info dialog, which is where history and settings already live.
+more-info dialog, which is where history and settings already live. The sensor and sensors
+cards also take HA's own [`tap_action`](#a-tap-that-does-something-else), for a reading that
+doubles as the switch for what it measures.
+
+## Language
+
+The cards speak the language of the Home Assistant user looking at them (Profile →
+Language): **English**, **Nederlands** or **Deutsch**. Regional variants count as the base
+language (`nl-BE` is Dutch, `de-AT` German); any other language falls back to English. That
+covers everything the cards draw themselves — states, buttons, the long-press sheet, the
+keypad, weather conditions, day and month names, the clock's date — and the default preset
+names (`Low`/`Mid`/`Full`, `Open`/`Half`/`Shut`, `Eco`/`Day`/`Warm`). Anything you write in
+the config (a `title`, a preset `name`, `on_text`, …) is shown exactly as written. The
+visual editor stays in English. The native app uses the same words. The standalone
+[kiosk page](#running-it-without-the-home-assistant-frontend) does not ask Home Assistant for
+a language, so it is always English.
 
 ## Why it isn't laggy
 
@@ -116,7 +132,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.31.0`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.32.0`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -162,6 +178,25 @@ presets:
 
 That is the card at the top of the picture; below it is a second one with
 `show_presets: false` and `height: 184`.
+
+#### On/off lights
+
+The same card also renders relay lights. It reads HA's `supported_color_modes`:
+on/off lights show their state without percentages, a brightness drag or the default
+brightness presets. Long-press opens a page with one big round on/off button. No extra YAML is needed.
+Dimmable lights keep their controls when switched off, even if HA omits current brightness.
+Missing, empty or unrecognized mode information falls back to on/off controls; an active
+`color_mode: onoff` effect temporarily disables brightness and color adjustments.
+
+Explicit presets stay visible but are disabled when they request unsupported capabilities;
+they are never silently converted to a different action. Scenes remain available and
+`brightness_pct: 0` still means off. Effect presets require the effect in HA's `effect_list`
+and the effect capability. Unavailable entities disable all actions, including open-dialog
+controls. The dialog follows external state and capability changes. Opening, dismissing or
+cancelling a gesture sends no command.
+
+<img src="docs/images/light-onoff.png" alt="An on/off light without a percentage or brightness presets" width="240">
+<img src="docs/images/light-onoff-sheet.png" alt="The on/off control for a light without brightness: one big round amber power button labelled Turn off" width="240">
 
 #### The card takes the light's colour
 
@@ -304,8 +339,9 @@ presets:
 
 The card fill is **volume**, so the drag gesture that dims a light sets the volume here, and
 the long-press sheet gives you an absolute slider with the same transport buttons. Tap is
-play/pause unless you give it an action of its own (below); `more_info: true` makes it open
-the dialog instead, and wins over both.
+play/pause and a long-press opens that sheet; `tap` and `long_press` change either one.
+Without `tap`, a tap runs the card's own action if you give it one (`tap_entity` /
+`tap_service`, below); `more_info: true` makes it open the dialog instead, and wins over that.
 
 Presets on this card are **favourites**, not levels. Each one is an action stated the way a
 [button](#buttons) states it, a `volume_pct`, or both. There are none by default — the
@@ -369,7 +405,9 @@ makes the browser decode it again, and on a media card a render happens on every
 | --- | --- | --- |
 | `show_art` | `true` | album art, else the domain icon |
 | `show_transport` | `true` | previous / play-pause / next |
-| `more_info` | `false` | `true` makes tap open the dialog instead of play/pause or `tap_*` |
+| `tap` | `play_pause` | `play_pause`, `sheet` (full-screen control), `more_info` or `none` |
+| `long_press` | `sheet` | takes the same four |
+| `more_info` | `false` | the older spelling of `tap: more_info`; `tap` wins. Without either, `tap_*` below runs instead of play/pause |
 | `tap_entity` | — | tap runs this entity, as a button would (instead of play/pause) |
 | `tap_service` | — | tap calls this service (`domain.service`) |
 | `tap_data` | — | data for `tap_service` |
@@ -399,6 +437,9 @@ volume_zoom_below: 25
 
 With `fill_direction: horizontal` the art shrinks to the 52px of the icon box, so it lines up
 with a horizontal light card beside it.
+
+`more_info` opens Home Assistant's dialog in a browser. The native app has no such dialog, so
+there it opens the full-screen control.
 
 ### Buttons
 
@@ -495,8 +536,8 @@ buttons:
 | `buttons` | — | up to 6; `entity` alone is the one-button shorthand |
 | `columns` | `2` | 1–4, capped at the number of buttons; a row is always shared by the buttons in it. Four across suits icon-only rows (`show_name: false`) |
 | `confirm` | `false` | ask for a second tap; also settable per button |
-| `confirm_text` | `Tap again` | shown while it waits |
-| `feedback_ms` | `1200` | how long the tick holds |
+| `confirm_text` | `Tap again` | shown while it waits; the default follows the [language](#language) |
+| `feedback_ms` | `1200` | how long the tick holds; `0` is no tick at all. Also settable per button, for a switch that answers with its own state |
 | `haptics` | `true` | |
 | `more_info` | `true` | long-press opens HA's dialog (when `long_press` is not set) |
 | `long_press` | — | `sheet`, `more-info` or `none`; also settable per button |
@@ -658,12 +699,31 @@ greyed out and says so. A long-press opens more-info.
 | `echo_ms` | `1500` | how long the tap's state outranks Home Assistant's |
 | `show_name` | `true` | `false` hides the name; also settable per switch |
 | `show_state` | `true` | `false` hides the On/Off line; with both off the tile is the icon alone, lit while on |
-| `on_text` | `On` | the line under the name while on |
-| `off_text` | `Off` | the line under the name while off |
+| `on_text` | `On` | the line under the name while on; the default follows the [language](#language) |
+| `off_text` | `Off` | the line under the name while off; the default follows the [language](#language) |
 | `haptics` | `true` | |
 | `more_info` | `true` | long-press opens the dialog |
 
-Per switch: `entity`, `name`, `icon`, `show_name`, `show_state`.
+Per switch: `entity`, `detail_entity`, `name`, `icon`, `show_name`, `show_state`.
+`detail_entity` optionally selects a different entity for long-press more-info;
+it is also accepted beside `entity` in the single-switch shorthand. A short tap,
+tile state and availability still use `entity`. Without a non-empty string target,
+details use `entity` as before. `more_info: false` disables details for either target.
+No entity relationship is inferred. The native app opens its matching detail sheet;
+the browser opens Home Assistant more-info. Older bundles ignore this option.
+
+```yaml
+type: custom:nspanel-switch-card
+switches:
+  - entity: switch.extractor_power
+    detail_entity: fan.extractor
+    name: Extractor
+    icon: mdi:fan
+```
+
+Run `python3 dev/check-switch-tests.py --browser /path/to/chromium` to verify
+target routing, unchanged tap commands, fallback values, configuration updates
+and editor support with fake HA.
 
 ### Camera
 
@@ -696,6 +756,11 @@ picture rather than 1.5 MB. It works with every camera Home Assistant has, whate
 upstream. The next picture is requested when the last one has arrived, so a slow network slows
 the pictures down instead of piling requests up. `interval: 0.5` is livelier; a camera that
 only matters as a glance can take `5`.
+
+The picture's address is the one Home Assistant gives the camera itself (its
+`entity_picture`, the same one HA's picture cards use), relative to your Home Assistant. The
+card never puts a URL with a token in it together, so there is nothing for it to send
+anywhere else.
 
 If the card stays on "No picture", ask Home Assistant for the still yourself: open
 `http://<your-ha>:8123/api/camera_proxy/camera.doorbell` in a browser where you are logged in.
@@ -859,6 +924,7 @@ height: 222
 | `secondary` | — | an entity for the line underneath |
 | `unit` | the entity's own | `''` to hide it |
 | `decimals` | 1 below 100, 0 above | |
+| `tap_action` | more-info | HA's own action; see [below](#a-tap-that-does-something-else) |
 
 ### Sensors
 
@@ -877,10 +943,13 @@ entities:
 ```
 
 Two to four entities; a fifth is ignored rather than squeezed in. An entry is either a bare
-`sensor.x` or a map taking `entity`, `name`, `icon`, `unit` and `decimals`. Each reading is its
-icon with the number and name beside it, no box around it. The numbers are 40px, the size of
-the control cards'; three or four readings with icons do not fit a Pro 86 across, and
-`show_icons: false` drops the icons and gives the numbers the room.
+`sensor.x` or a map taking `entity`, `name`, `icon`, `unit`, `decimals` and `tap_action`.
+`show_icons: false` drops the icons and gives the numbers the room. A `tap_action` on the card
+applies to every reading; one on an entry applies to that reading and wins over the card's.
+
+Each reading is its icon with the number and name beside it, no box around it. The numbers are
+40px, the size of the control cards'; three or four readings with icons do not fit a Pro 86
+across.
 
 An entry can also be the time, on the panel's own clock rather than an entity such as
 `sensor.time` (which only changes when Home Assistant gets round to sending it):
@@ -897,6 +966,35 @@ entities:
 ```
 
 It updates on the minute (on the second with `show_seconds`), and a tap on it does nothing.
+
+
+#### A tap that does something else
+
+A tap on a reading opens its more-info dialog. `tap_action` replaces that, in the same shape
+HA's own cards and Mushroom take, so a config written for those moves across unchanged - here
+the attic's temperature is also the button for its radiator:
+
+```yaml
+type: custom:nspanel-sensors-card
+title: Attic
+entities:
+  - entity: sensor.attic_temperature
+    name: Attic
+    tap_action:
+      action: perform-action
+      perform_action: switch.toggle
+      target:
+        entity_id: switch.attic_radiator
+  - sensor.attic_humidity
+```
+
+Inside Home Assistant the action is handed to HA itself, so everything it supports works:
+`more-info`, `toggle` (the reading's own entity), `perform-action` (and the older
+`call-service`), `navigate`, `url`, `assist`, `fire-dom-event`, `none`, and `confirmation`.
+`more_info: false` only matters when there is no `tap_action`. On the
+[kiosk page](#running-it-without-the-home-assistant-frontend) there is no frontend to hand it
+to: `toggle`, `perform-action` and `url` run, the rest do nothing. The
+[native app](#the-native-app) runs `toggle` and `perform-action`.
 
 ### Graph
 
@@ -995,9 +1093,29 @@ that is missing, `unavailable` or `unknown` counts too — a sensor that stopped
 exactly the thing you want a wall panel to tell you about. Override it per entity with
 `problem_when: [state, ...]`.
 
+To tell a leak from a window left open, give an entity its own colours. `color` is its icon
+and text and tints the tile, and `background` sets the tile outright. Both are hex, and both
+only show while that entity is a problem, so a normal tile stays quiet:
+
+```yaml
+type: custom:nspanel-status-card
+only_problems: true
+entities:
+  - entity: binary_sensor.leak_kitchen
+    color: "#ff5252"
+  - entity: binary_sensor.window_bedroom
+    color: "#ffd166"
+    background: "#3a3010"
+```
+
 With `only_problems: true` the card shows nothing but what is wrong, and an all-clear when
 there is nothing — which makes it the fastest card on the panel to read. `columns` takes 1, 2
-or 3 across, the same as the button card; `all_clear` sets the text.
+or 3 across, the same as the button card; `all_clear` sets the text (by default "All clear" in
+the [language](#language)).
+
+Each row of tiles is 62 px plus a 10 px gap, inside the card's padding, so a 240 px card holds
+three rows: six entities at two across. Tiles that do not fit are cut off at the card's edge,
+so give the card more `height`, a third column, or `only_problems: true` for a long list.
 
 ### Weather
 
@@ -1012,17 +1130,49 @@ title: Amsterdam
 height: 288
 forecast_type: daily
 forecast_count: 4
+show_precipitation: true
 ```
 
 </td>
-<td><img src="docs/images/sky.png" alt="A weather card showing 14 degrees, partly cloudy, with a four-day forecast strip, above a clock card reading 22:20" width="300"></td>
+<td><img src="docs/images/sky.png" alt="A weather card showing 14 degrees, partly cloudy, with a four-day forecast strip and the chance and amount of rain under each day, above a clock card reading 22:20" width="300"></td>
 </tr>
 </table>
 
 Since Home Assistant 2024.4 a forecast is a websocket subscription rather than an attribute,
 so the card subscribes itself and drops the subscription when it leaves the DOM. On a core old
 enough not to have that command it falls back to the entity's `forecast` attribute. Set
-`show_forecast: false` for current conditions only.
+`show_forecast: false` for current conditions only, or `show_current: false` for the forecast
+alone: the title and the strip, for when a sensor of your own shows the temperature and the
+provider's number would only argue with it. About `height: 160` is enough for that (180 with
+`show_precipitation`); the native app draws it from app 0.12.1.
+
+The strip starts at the hour (or day) you are in. An hour is dropped when the next one
+begins and a day at midnight, also when Home Assistant has not sent a new forecast since -
+most providers update once an hour at best.
+
+`show_precipitation: true` puts the rain under each hour or day: the chance and the amount,
+`80% · 1.2mm`, so a drizzle and a downpour look different. The amount is there for dry hours
+too (`3% · 0mm`). It is blue when it is worth noticing - a chance of 30% or more, or any rain
+at all - and grey when it is dry. Both come from the weather provider; most send them (Met.no,
+the default, does, hourly and daily). A provider that sends only one shows that one, and one
+that sends neither shows a dash. The line
+needs about 20 px, so give the card a little more `height` than before.
+
+| Option | Default | |
+| --- | --- | --- |
+| `show_current` | `true` | the current conditions; `false` for the forecast alone |
+| `show_forecast` | `true` | the forecast strip |
+| `forecast_type` | `daily` | or `hourly` |
+| `forecast_count` | `4` | 1-5 entries |
+| `show_precipitation` | `false` | chance and amount of rain under each entry |
+
+**Home Assistant's own weather card works on the panel too.** The native app draws
+`type: weather-forecast` as this card - `entity`, `name`, `show_current`, `show_forecast`,
+`forecast_type` and `forecast_slots` carry over - so a dashboard that already has one needs no rewrite there,
+and `show_precipitation: true` works on it as well.
+
+`style: pro` on this card is a full-screen weather page, drawn by the native app only. A
+browser ignores the key and shows the normal card, so one dashboard works in both.
 
 ### Clock
 
@@ -1049,6 +1199,66 @@ it - the same option, and the same meaning, as the app's screensaver clock.
 | `show_seconds` | `false` | |
 | `clock_size` | `88` | digit size in px, 24–160 |
 | `entity` | — | its state or `message` is the line under the date |
+
+### Calendar
+
+<table>
+<tr>
+<td valign="top">
+
+```yaml
+type: custom:nspanel-calendar-card
+height: 456
+days: 14
+max_events: 7
+entities:
+  - calendar.waste
+  - entity: calendar.family
+    color: '#60a5fa'
+colors:
+  - match: bio
+    color: '#4ade80'
+    background: '#12301c'
+  - match: wertstoff
+    color: '#facc15'
+    background: '#332b0a'
+  - match: birthday
+    color: '#f472b6'
+```
+
+</td>
+<td><img src="docs/images/calendar.png" alt="A calendar card listing the coming days: Bioabfall tomorrow in green on a dark green row, a dentist appointment at 15:30 and swimming at 18:00 with a blue stripe, Wertstoff in yellow, a birthday in pink, then Restmüll and Papier" width="300"></td>
+</tr>
+</table>
+
+The events of every calendar in `entities`, merged and in order, from today for `days` days.
+The date is written once per day — *Today*, *Tomorrow*, then the weekday and date — and an
+event that has started says when it ends. A finished event drops off on its own, and the
+list moves on at midnight; nothing is polled for that.
+
+`colors` is how a bin calendar becomes readable from across the room: the first rule whose
+`match` is found in an event's title paints it — `color` the title and the stripe beside it,
+`background` the row. Case is ignored and `match` may be a regex (`papier|karton`); one that
+is not valid regex is matched as plain text. A calendar's own `color` only paints the stripe,
+so you can still tell whose appointment it is. Tapping an event opens its calendar's more-info
+dialog.
+
+The events come from Home Assistant's calendar subscription, which pushes changes as they
+happen (Home Assistant 2026.5 and later). On an older Home Assistant the card asks the REST
+API every 15 minutes instead, and where it can do neither — the
+[kiosk page](#running-it-without-the-home-assistant-frontend) or the
+[native app](#the-native-app) against an old Home Assistant — each calendar shows the one next
+event its state carries. The native app draws the same card from app 0.12.0, without the tap. Rows that do not fit the card's
+`height` are left out rather than cut in half.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entities` | — | required; `calendar.x`, or `{entity, name, color}` — `name` is shown after the time |
+| `days` | `7` | how far ahead, from the start of today; 1–62 |
+| `max_events` | `5` | at most this many rows; fewer when the card is too short for them |
+| `hour_24` | `true` | `false` for 3:30pm |
+| `colors` | — | `[{match, color, background}]`, first match wins |
+| `height` | `260` | |
 
 ### Shared options
 
@@ -1080,8 +1290,9 @@ it - the same option, and the same meaning, as the app's screensaver clock.
 
 The drag, preset and long-press options apply to the control cards. The information cards take
 `entity`/`entities`, `title`, `icon`, `height`, `accent`, `radius` and `more_info`, plus
-whatever is listed in their own section above. `radius` works on every card, the buttons,
-switches and alarm included; the full-screen control and the keypad keep their own corners.
+whatever is listed in their own section above (the sensor and sensors cards' `tap_action`, for
+one). `radius` works on every card, the buttons, switches and alarm included; the full-screen
+control and the keypad keep their own corners.
 
 ### A full 480×480 panel view
 
@@ -1153,10 +1364,66 @@ An information page for the same panel:
 
 Not a card: a place in the dashboard to configure the
 [native app](https://github.com/mennovanhout/nspanelpro-flutter)'s screensaver - the photo,
-the wandering clock, the proximity wake. In a browser it renders nothing at all; it is in this
-bundle so Lovelace does not show "custom element doesn't exist" where it sits. Put it at the
-end of a vertical-stack rather than as its own page of a swipe card, or the browser gets a
-blank page. All of its options are documented in the app's README.
+the clock, the weather, the backlight going off, the proximity wake. In a browser it renders
+nothing at all; it is in this bundle so Lovelace does not show "custom element doesn't exist"
+where it sits. Put it at the end of a vertical-stack rather than as its own page of a swipe
+card, or the browser gets a blank page.
+
+```yaml
+- type: custom:nspanel-screensaver
+  after: 300
+  image_url: https://fastly.picsum.photos/id/650/440/440.jpg
+  image_fit: cover
+  clock_position: bottom-left
+  clock_size: 80
+  weather: weather.forecast_home
+  sleep: true
+  sleep_after: 1800        # half an hour of picture, then dark
+```
+
+| Option | Default | |
+| --- | --- | --- |
+| **When** | | |
+| `after` | `300` | seconds without a touch before it starts; 10 at the least |
+| **The picture** | | |
+| `image_url` | none (black) | any URL that returns an image; one that returns a random image each time is ideal |
+| `image_refresh` | `600` | seconds between new pictures while it runs; 30 at the least |
+| `image_fit` | `contain` | `contain` shows the whole picture with black around it; `cover` fills the screen and crops |
+| **The clock** | | |
+| `clock` | `true` | `false` hides the time and the date |
+| `clock_position` | `wander` | `wander` moves it every `move_every` seconds; or a fixed spot: `center`, `top-left`, `top`, `top-right`, `left`, `right`, `bottom-left`, `bottom`, `bottom-right` |
+| `move_every` | `60` | seconds between spots while it wanders; 10 at the least |
+| `clock_size` | `64` | height of the digits in px, 24-160; the date, the weather and the panel scale with it |
+| `clock_date` | `true` | the day and date under the time |
+| `hour_24` | `true` | `false` for a 12-hour clock, 3:05 with a small am/pm, as on the clock card (app 0.12.0) |
+| `frost` | `true` | the frosted panel behind the clock; `false` for the text alone |
+| **Weather** | | |
+| `weather` | none | a `weather.*` entity: the condition and the temperature now, under the date |
+| `weather_forecast` | `true` | with `weather`: today's high and low, and the chance and amount of rain when there is any |
+| **Sleep** | | |
+| `sleep` | `false` | turn the backlight fully off while it runs; walking up or Home Assistant turns it back on |
+| `sleep_after` | `0` | seconds of picture before the backlight goes off; `0` is at once |
+| **Waking up** | | |
+| `wake_on_proximity` | `true` | someone walking up wakes it; touch always does |
+| `keep_awake_on_proximity` | `false` | also hold the screensaver off while someone is near; off, walking past changes nothing |
+| `proximity_delta` | `12` | how far the sensor must move from its resting level; 15% of that level is the floor, so a panel that rests at 400 needs 60 |
+| `proximity_below` | none | wake when the reading drops below this, instead of the learned level |
+| `proximity_above` | none | wake when the reading rises above this, instead of the learned level |
+
+`after`, `sleep`, `sleep_after` and `proximity_delta` can also be set per panel from its device
+page in Home Assistant (**Idle timeout**, **Sleep**, **Sleep after**, **Wake sensitivity**);
+what is set there wins over this card for that one panel.
+
+How the proximity wake learns its resting level, and why sleep is a real backlight-off rather
+than brightness 0, is in the
+[app's README](https://github.com/mennovanhout/nspanelpro-flutter#screensaver).
+
+The native-only option `keep_awake_on_proximity: true` inhibits automatic sleep
+while proximity is detected (default false). It has no web behavior and no web
+editor control. Native `after`, `sleep`, and `sleep_after` retain their existing
+meaning: for example, 15, true, and 0 switch the backlight off after 15 idle seconds;
+MQTT can later change `sleep_after` to show the screensaver first. See the native
+app README for display ownership, sensor thresholds and the 500 ms wake touch guard.
 
 ## The native app
 
@@ -1168,7 +1435,10 @@ makes the panel a Home Assistant device: proximity, illuminance, a screensaver, 
 announcements and built-in sounds, and an update entity through which the panel installs new
 releases itself. It starts on boot, and it clicks when touched. The reason it exists is the
 panel's WebView: the frontend running inside it is most of the lag, and measured on the panel
-the app is not close. The
+the app is not close. The app also draws two things the browser does not: HA's own
+`type: markdown` card and a native-only `custom:nspanel-markdown-card` (Markdown with templates
+that Home Assistant renders) - see its README; in a browser that second one shows as an error,
+so keep it to a dashboard only the panel reads, or use HA's `markdown` card, which both draw. The
 [tutorial](https://github.com/mennovanhout/nspanelpro-flutter/blob/main/TUTORIAL.md) goes
 from these cards to a working panel.
 
@@ -1266,6 +1536,35 @@ because Android System WebView updates through the Play Store and a panel that h
 one is still a panel this has to work on — but if your own probe reports a recent WebView, the
 card is not what is holding your dashboard back.
 
+### Swap tap and hold actions
+
+Light cards and switch cards support `swap_press_actions: true` (default
+`false`). Tap opens details; hold performs the usual power action exactly once.
+For a switch list, each entry may override the card setting with a boolean.
+`detail_entity` still selects only the detail target; power uses the original
+entity. Light `long_press: none` and switch `more_info: false` still disable
+only the detail action, including when it moves to tap. Dragging and presets
+keep their existing actions. Unavailable devices cannot send power commands.
+
+```yaml
+type: custom:nspanel-light-card
+entity: light.example
+swap_press_actions: true
+long_press: sheet
+show_presets: false
+```
+
 ## Licence
 
-MIT
+MIT, Copyright (c) 2026 Menno van Hout. You can use, change and share this freely, including
+commercially, as long as the copyright notice and the [LICENSE](LICENSE) stay with every copy.
+
+### Light regression tests
+
+Run `python3 dev/check-light-tests.py` with Chromium or Google Chrome installed (or pass
+`--browser /path/to/chromium`). The dependency-free bench uses fake HA states and records
+service calls without contacting a house. It covers capabilities, gestures, live dialogs,
+presets and the shared slider defaults; CI runs it alongside the syntax check.
+`dev/light-capabilities.json` mirrors the native app's capability fixtures. For visual
+inspection, run `python3 dev/serve.py` and open `/dev/light-tests.html?preview=sheet`
+(or `preview=onoff` / `preview=dimmer`).

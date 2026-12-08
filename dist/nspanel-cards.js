@@ -5,6 +5,8 @@
  * holds on both. The 120 is bigger in every direction once density is taken
  * into account, and it rotates.
  *
+ * Copyright (c) 2026 Menno van Hout. MIT License: keep this notice in every copy.
+ *
  * Cards in this bundle:
  *   custom:nspanel-light-card    brightness, drag anywhere, long-press for more
  *   custom:nspanel-cover-card    position, drag anywhere, long-press for more
@@ -16,6 +18,7 @@
  *   custom:nspanel-status-card   doors/windows/locks; quiet unless something is wrong
  *   custom:nspanel-weather-card  current conditions and a short forecast
  *   custom:nspanel-clock-card    time, date, and an optional line from any entity
+ *   custom:nspanel-calendar-card what is coming up, coloured by title
  *   custom:nspanel-probe-card    diagnostics - viewport, WebView, CSS support
  *
  * Why this exists: HA's stock sliders and the usual card packs are built for
@@ -48,7 +51,7 @@
  * swiped from somewhere other than that card.
  */
 
-const NSPANEL_VERSION = '0.31.0';
+const NSPANEL_VERSION = '0.32.0';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -81,12 +84,25 @@ function haptic(node, kind) {
 
 /* One accent in, two translucent stops out. Kept in JS rather than color-mix()
    because the Chromium 108 baseline predates it. */
+/* YAML makes `#` a comment unless it is quoted, so `b74093` is what often
+   arrives. tintStops reads that fine; as a CSS value it is nothing at all. */
+function cssColor(c) {
+  const v = String(c === null || c === undefined ? '' : c).trim();
+  return /^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? `#${v}` : v;
+}
+
 function tintStops(hex) {
   const h = String(hex).trim().replace('#', '');
   const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
-  const r = parseInt(full.slice(0, 2), 16) || 255;
-  const g = parseInt(full.slice(2, 4), 16) || 183;
-  const b = parseInt(full.slice(4, 6), 16) || 74;
+  // Only an unreadable channel falls back: 00 is a value, and `|| 255` turned
+  // #0000ff into pale pink behind a blue label.
+  const channel = (at, fallback) => {
+    const n = parseInt(full.slice(at, at + 2), 16);
+    return Number.isNaN(n) ? fallback : n;
+  };
+  const r = channel(0, 255);
+  const g = channel(2, 183);
+  const b = channel(4, 74);
   return {
     strong: `rgba(${r},${g},${b},.62)`,
     weak: `rgba(${r},${g},${b},.34)`,
@@ -133,6 +149,254 @@ function isBroken(stateObj) {
 function friendly(stateObj, entityId) {
   return (stateObj && stateObj.attributes && stateObj.attributes.friendly_name) ||
     (entityId ? entityId.split('.')[1].replace(/_/g, ' ') : '');
+}
+
+/* ================================================================== *
+ * Words - English, Nederlands, Deutsch
+ *
+ * Every word a card face, a sheet or the keypad draws, in all three
+ * languages side by side, so a missing translation shows up in review rather
+ * than at the wall. The wording is the Flutter app's (lib/l10n/strings.dart):
+ * the two renderers draw the same configs and should say the same thing.
+ * The one deliberate difference is English `not_home`, which stays "Not home"
+ * here because that is what this bundle has always said.
+ *
+ * The language is the Home Assistant user's (hass.locale.language, or the
+ * older hass.language), reduced to its base - nl-BE is nl, de_AT is de - and
+ * anything that is not one of these three is English. The editor's labels
+ * and anything only a developer reads stay English.
+ * ================================================================== */
+
+const I18N = {
+  en: {
+    unavailable: 'Unavailable', unknown: 'Unknown', missing: 'Missing', offline: 'Offline',
+    on: 'On', off: 'Off', turnOn: 'Turn on', turnOff: 'Turn off',
+    open: 'Open', closed: 'Closed', loading: 'Loading…', ok: 'OK',
+    close: 'Close', increase: 'Increase', decrease: 'Decrease',
+    // HA's raw state ids, as words. English is exactly what de-slugging gives.
+    'state.on': 'On', 'state.off': 'Off', 'state.open': 'Open', 'state.closed': 'Closed',
+    'state.opening': 'Opening', 'state.closing': 'Closing',
+    'state.unavailable': 'Unavailable', 'state.unknown': 'Unknown',
+    'state.home': 'Home', 'state.not_home': 'Not home',
+    'state.locked': 'Locked', 'state.unlocked': 'Unlocked', 'state.locking': 'Locking',
+    'state.unlocking': 'Unlocking', 'state.jammed': 'Jammed', 'state.idle': 'Idle',
+    'state.playing': 'Playing', 'state.paused': 'Paused', 'state.standby': 'Standby',
+    'state.buffering': 'Buffering', 'state.cleaning': 'Cleaning', 'state.docked': 'Docked',
+    'state.returning': 'Returning', 'state.charging': 'Charging',
+    'state.above_horizon': 'Above horizon', 'state.below_horizon': 'Below horizon',
+    // dates; Sunday first, as Date.getDay()
+    daysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    daysLong: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+      'September', 'October', 'November', 'December'],
+    longDate: (day, date, month) => `${day} ${date} ${month}`,
+    // light
+    lightLow: 'Low', lightMid: 'Mid', lightFull: 'Full',
+    onPct: (pct) => `On · ${pct}%`,
+    // cover
+    coverOpening: 'Opening', coverClosing: 'Closing',
+    coverPercentOpen: (pct) => `${pct}% open`,
+    coverOpen: 'Open', coverStop: 'Stop', coverClose: 'Close',
+    coverPresetOpen: 'Open', coverPresetHalf: 'Half', coverPresetShut: 'Shut',
+    // climate
+    'hvac.heat': 'Heat', 'hvac.cool': 'Cool', 'hvac.heat_cool': 'Auto', 'hvac.auto': 'Auto',
+    'hvac.dry': 'Dry', 'hvac.fan_only': 'Fan',
+    'action.heating': 'Heating', 'action.cooling': 'Cooling', 'action.drying': 'Drying',
+    'action.fan': 'Fan', 'action.idle': 'Idle', 'action.off': 'Off',
+    'action.preheating': 'Preheating', 'action.defrosting': 'Defrosting',
+    climateNow: (temp) => `Now ${temp}°`,
+    climateEco: 'Eco', climateDay: 'Day', climateWarm: 'Warm',
+    // media
+    mediaNothing: 'Nothing playing', mediaPaused: 'Paused', mediaPlaying: 'Playing',
+    mediaPausedLine: (sub) => `Paused · ${sub}`,
+    mediaPrevious: 'Previous', mediaPause: 'Pause', mediaPlay: 'Play', mediaNext: 'Next',
+    mediaStop: 'Stop',
+    // status
+    detected: 'Detected', clear: 'Clear', wet: 'Wet', dry: 'Dry', problem: 'Problem',
+    allClear: 'All clear',
+    // calendar
+    calToday: 'Today', calTomorrow: 'Tomorrow', calAllDay: 'All day',
+    calUntil: (time) => `until ${time}`, calNothing: 'Nothing coming up',
+    shortDate: (day, date, month) => `${day} ${date} ${month}`,
+    // buttons, switches, camera
+    tapAgain: 'Tap again', run: 'Run', cameraUnavailable: 'Camera unavailable',
+    // alarm
+    'mode.home': 'Home', 'mode.away': 'Away', 'mode.night': 'Night',
+    'mode.custom_bypass': 'Bypass', 'mode.vacation': 'Vacation',
+    armIn: (mode) => `Arm ${mode.toLowerCase()}`,
+    disarm: 'Disarm', disarmed: 'Disarmed',
+    armedHome: 'Armed home', armedAway: 'Armed away', armedNight: 'Armed night',
+    armedVacation: 'Armed vacation', armedBypass: 'Armed (bypass)',
+    arming: 'Arming…', disarming: 'Disarming…', pending: 'Pending…',
+    triggered: 'TRIGGERED',
+    changedBy: (who) => `by ${who}`,
+    enterCode: 'Enter the code', wrongCode: 'Wrong code',
+    // weather: the condition ids that do not survive a naive de-slugging, and
+    // the rest, so they can be translated
+    'cond.clear-night': 'Clear', 'cond.cloudy': 'Cloudy', 'cond.exceptional': 'Severe',
+    'cond.fog': 'Fog', 'cond.hail': 'Hail', 'cond.lightning': 'Lightning',
+    'cond.lightning-rainy': 'Thunder, rain', 'cond.partlycloudy': 'Partly cloudy',
+    'cond.pouring': 'Heavy rain', 'cond.rainy': 'Rainy', 'cond.snowy': 'Snowy',
+    'cond.snowy-rainy': 'Sleet', 'cond.sunny': 'Sunny', 'cond.windy': 'Windy',
+    'cond.windy-variant': 'Windy',
+  },
+  nl: {
+    unavailable: 'Niet beschikbaar', unknown: 'Onbekend', missing: 'Ontbreekt',
+    offline: 'Offline',
+    on: 'Aan', off: 'Uit', turnOn: 'Aanzetten', turnOff: 'Uitzetten',
+    open: 'Open', closed: 'Gesloten', loading: 'Laden…', ok: 'OK',
+    close: 'Sluiten', increase: 'Verhogen', decrease: 'Verlagen',
+    'state.on': 'Aan', 'state.off': 'Uit', 'state.open': 'Open', 'state.closed': 'Gesloten',
+    'state.opening': 'Gaat open', 'state.closing': 'Gaat dicht',
+    'state.unavailable': 'Niet beschikbaar', 'state.unknown': 'Onbekend',
+    'state.home': 'Thuis', 'state.not_home': 'Afwezig',
+    'state.locked': 'Vergrendeld', 'state.unlocked': 'Ontgrendeld',
+    'state.locking': 'Vergrendelen', 'state.unlocking': 'Ontgrendelen',
+    'state.jammed': 'Geblokkeerd', 'state.idle': 'Inactief',
+    'state.playing': 'Speelt af', 'state.paused': 'Gepauzeerd', 'state.standby': 'Stand-by',
+    'state.buffering': 'Bufferen', 'state.cleaning': 'Schoonmaken', 'state.docked': 'Gedockt',
+    'state.returning': 'Keert terug', 'state.charging': 'Opladen',
+    'state.above_horizon': 'Boven de horizon', 'state.below_horizon': 'Onder de horizon',
+    daysShort: ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'],
+    daysLong: ['zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'],
+    months: ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus',
+      'september', 'oktober', 'november', 'december'],
+    longDate: (day, date, month) => `${day} ${date} ${month}`,
+    lightLow: 'Laag', lightMid: 'Half', lightFull: 'Vol',
+    onPct: (pct) => `Aan · ${pct}%`,
+    coverOpening: 'Gaat open', coverClosing: 'Gaat dicht',
+    coverPercentOpen: (pct) => `${pct}% open`,
+    coverOpen: 'Openen', coverStop: 'Stop', coverClose: 'Sluiten',
+    coverPresetOpen: 'Open', coverPresetHalf: 'Half', coverPresetShut: 'Dicht',
+    'hvac.heat': 'Verwarmen', 'hvac.cool': 'Koelen', 'hvac.heat_cool': 'Auto',
+    'hvac.auto': 'Auto', 'hvac.dry': 'Drogen', 'hvac.fan_only': 'Ventilator',
+    'action.heating': 'Verwarmt', 'action.cooling': 'Koelt', 'action.drying': 'Droogt',
+    'action.fan': 'Ventileert', 'action.idle': 'Inactief', 'action.off': 'Uit',
+    'action.preheating': 'Voorverwarmen', 'action.defrosting': 'Ontdooien',
+    climateNow: (temp) => `Nu ${temp}°`,
+    climateEco: 'Eco', climateDay: 'Dag', climateWarm: 'Warm',
+    mediaNothing: 'Er speelt niets', mediaPaused: 'Gepauzeerd', mediaPlaying: 'Speelt af',
+    mediaPausedLine: (sub) => `Gepauzeerd · ${sub}`,
+    mediaPrevious: 'Vorige', mediaPause: 'Pauze', mediaPlay: 'Afspelen', mediaNext: 'Volgende',
+    mediaStop: 'Stop',
+    detected: 'Gedetecteerd', clear: 'Vrij', wet: 'Nat', dry: 'Droog', problem: 'Probleem',
+    allClear: 'Alles in orde',
+    calToday: 'Vandaag', calTomorrow: 'Morgen', calAllDay: 'Hele dag',
+    calUntil: (time) => `tot ${time}`, calNothing: 'Niets gepland',
+    shortDate: (day, date, month) => `${day} ${date} ${month}`,
+    tapAgain: 'Tik nogmaals', run: 'Uitvoeren', cameraUnavailable: 'Camera niet beschikbaar',
+    'mode.home': 'Thuis', 'mode.away': 'Afwezig', 'mode.night': 'Nacht',
+    'mode.custom_bypass': 'Overbruggen', 'mode.vacation': 'Vakantie',
+    armIn: (mode) => `${mode} inschakelen`,
+    disarm: 'Uitschakelen', disarmed: 'Uitgeschakeld',
+    armedHome: 'Ingeschakeld thuis', armedAway: 'Ingeschakeld afwezig',
+    armedNight: 'Ingeschakeld nacht', armedVacation: 'Ingeschakeld vakantie',
+    armedBypass: 'Ingeschakeld (overbrugd)',
+    arming: 'Inschakelen…', disarming: 'Uitschakelen…', pending: 'In afwachting…',
+    triggered: 'ALARM',
+    changedBy: (who) => `door ${who}`,
+    enterCode: 'Voer de code in', wrongCode: 'Verkeerde code',
+    'cond.clear-night': 'Helder', 'cond.cloudy': 'Bewolkt', 'cond.exceptional': 'Extreem weer',
+    'cond.fog': 'Mist', 'cond.hail': 'Hagel', 'cond.lightning': 'Onweer',
+    'cond.lightning-rainy': 'Onweer, regen', 'cond.partlycloudy': 'Half bewolkt',
+    'cond.pouring': 'Stortregen', 'cond.rainy': 'Regen', 'cond.snowy': 'Sneeuw',
+    'cond.snowy-rainy': 'Natte sneeuw', 'cond.sunny': 'Zonnig', 'cond.windy': 'Winderig',
+    'cond.windy-variant': 'Winderig',
+  },
+  de: {
+    unavailable: 'Nicht verfügbar', unknown: 'Unbekannt', missing: 'Fehlt',
+    offline: 'Offline',
+    on: 'An', off: 'Aus', turnOn: 'Einschalten', turnOff: 'Ausschalten',
+    open: 'Offen', closed: 'Geschlossen', loading: 'Laden…', ok: 'OK',
+    close: 'Schließen', increase: 'Erhöhen', decrease: 'Verringern',
+    'state.on': 'An', 'state.off': 'Aus', 'state.open': 'Offen', 'state.closed': 'Geschlossen',
+    'state.opening': 'Öffnet', 'state.closing': 'Schließt',
+    'state.unavailable': 'Nicht verfügbar', 'state.unknown': 'Unbekannt',
+    'state.home': 'Zuhause', 'state.not_home': 'Abwesend',
+    'state.locked': 'Verriegelt', 'state.unlocked': 'Entriegelt', 'state.locking': 'Verriegeln',
+    'state.unlocking': 'Entriegeln', 'state.jammed': 'Blockiert', 'state.idle': 'Inaktiv',
+    'state.playing': 'Wiedergabe', 'state.paused': 'Pausiert', 'state.standby': 'Standby',
+    'state.buffering': 'Puffern', 'state.cleaning': 'Reinigt', 'state.docked': 'Angedockt',
+    'state.returning': 'Kehrt zurück', 'state.charging': 'Lädt',
+    'state.above_horizon': 'Über dem Horizont', 'state.below_horizon': 'Unter dem Horizont',
+    daysShort: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'],
+    daysLong: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+    months: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August',
+      'September', 'Oktober', 'November', 'Dezember'],
+    longDate: (day, date, month) => `${day}, ${date}. ${month}`,
+    lightLow: 'Niedrig', lightMid: 'Mittel', lightFull: 'Voll',
+    onPct: (pct) => `An · ${pct}%`,
+    coverOpening: 'Öffnet', coverClosing: 'Schließt',
+    coverPercentOpen: (pct) => `${pct}% offen`,
+    coverOpen: 'Öffnen', coverStop: 'Stopp', coverClose: 'Schließen',
+    coverPresetOpen: 'Offen', coverPresetHalf: 'Halb', coverPresetShut: 'Zu',
+    'hvac.heat': 'Heizen', 'hvac.cool': 'Kühlen', 'hvac.heat_cool': 'Auto', 'hvac.auto': 'Auto',
+    'hvac.dry': 'Trocknen', 'hvac.fan_only': 'Lüfter',
+    'action.heating': 'Heizt', 'action.cooling': 'Kühlt', 'action.drying': 'Trocknet',
+    'action.fan': 'Lüftet', 'action.idle': 'Leerlauf', 'action.off': 'Aus',
+    'action.preheating': 'Vorheizen', 'action.defrosting': 'Abtauen',
+    climateNow: (temp) => `Jetzt ${temp}°`,
+    climateEco: 'Eco', climateDay: 'Tag', climateWarm: 'Warm',
+    mediaNothing: 'Keine Wiedergabe', mediaPaused: 'Pausiert', mediaPlaying: 'Wiedergabe',
+    mediaPausedLine: (sub) => `Pausiert · ${sub}`,
+    mediaPrevious: 'Zurück', mediaPause: 'Pause', mediaPlay: 'Abspielen', mediaNext: 'Weiter',
+    mediaStop: 'Stopp',
+    detected: 'Erkannt', clear: 'Frei', wet: 'Nass', dry: 'Trocken', problem: 'Problem',
+    allClear: 'Alles in Ordnung',
+    calToday: 'Heute', calTomorrow: 'Morgen', calAllDay: 'Ganztägig',
+    calUntil: (time) => `bis ${time}`, calNothing: 'Keine Termine',
+    shortDate: (day, date, month) => `${day}, ${date}. ${month}`,
+    tapAgain: 'Erneut tippen', run: 'Ausführen', cameraUnavailable: 'Kamera nicht verfügbar',
+    'mode.home': 'Zuhause', 'mode.away': 'Abwesend', 'mode.night': 'Nacht',
+    'mode.custom_bypass': 'Überbrücken', 'mode.vacation': 'Urlaub',
+    armIn: (mode) => `${mode} aktivieren`,
+    disarm: 'Deaktivieren', disarmed: 'Deaktiviert',
+    armedHome: 'Aktiviert zuhause', armedAway: 'Aktiviert abwesend',
+    armedNight: 'Aktiviert Nacht', armedVacation: 'Aktiviert Urlaub',
+    armedBypass: 'Aktiviert (überbrückt)',
+    arming: 'Aktiviere…', disarming: 'Deaktiviere…', pending: 'Ausstehend…',
+    triggered: 'ALARM',
+    changedBy: (who) => `von ${who}`,
+    enterCode: 'Code eingeben', wrongCode: 'Falscher Code',
+    'cond.clear-night': 'Klar', 'cond.cloudy': 'Bewölkt', 'cond.exceptional': 'Unwetter',
+    'cond.fog': 'Nebel', 'cond.hail': 'Hagel', 'cond.lightning': 'Gewitter',
+    'cond.lightning-rainy': 'Gewitter, Regen', 'cond.partlycloudy': 'Teilweise bewölkt',
+    'cond.pouring': 'Starkregen', 'cond.rainy': 'Regen', 'cond.snowy': 'Schnee',
+    'cond.snowy-rainy': 'Schneeregen', 'cond.sunny': 'Sonnig', 'cond.windy': 'Windig',
+    'cond.windy-variant': 'Windig',
+  },
+};
+
+/* `nl`, `nl-BE`, `de_AT`, `en-GB` -> the language; anything else -> en. */
+function langOf(hass) {
+  const raw = hass && ((hass.locale && hass.locale.language) || hass.language);
+  const base = String(raw || '').trim().toLowerCase().split(/[-_]/)[0];
+  return Object.prototype.hasOwnProperty.call(I18N, base) ? base : 'en';
+}
+
+/* A word in a language. A function entry takes the rest of the arguments
+   (`tr(lang, 'coverPercentOpen', 40)`); a key missing from a language falls
+   back to English rather than drawing nothing. */
+function tr(lang, key, ...args) {
+  const table = I18N[lang] || I18N.en;
+  let v = table[key];
+  if (v === undefined) v = I18N.en[key];
+  if (v === undefined) return key;
+  return typeof v === 'function' ? v(...args) : v;
+}
+
+/* One of HA's raw state ids as a word, or null when the table does not know
+   it - the caller decides how to show an id nobody translated. */
+function stateWord(lang, raw) {
+  const v = (I18N[lang] || I18N.en)['state.' + raw];
+  return v === undefined ? null : v;
+}
+
+/* Written only when it differs: for words built into the DOM once (the
+   Offline badge, preset chips), so the render that runs on every frame of a
+   drag leaves them alone unless the language actually changed. */
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 /* Shared design tokens. One string, injected into every shadow root, so the
@@ -456,12 +720,30 @@ const SHEET_CSS = `
   font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #f2f4f7;
   --ns-accent: #ffb74a;
+  --ns-accent-strong: rgba(255,183,74,.62);
+  --ns-glow: rgba(255,183,74,.22);
+  --ns-halo: rgba(255,183,74,.18);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+svg { display: block; fill: currentColor; }
+/* An opaque page, not a dialog: nothing of the dashboard shows through. The
+   accent glows in from the title's corner - one static gradient, painted once. */
 .scrim {
   position: absolute;
   inset: 0;
-  background: #0b0d10;
+  background: radial-gradient(140% 140% at 0% -20%, var(--ns-glow), rgba(11,13,16,0) 70%),
+    #0b0d10;
   opacity: 0;
   transition: opacity .16s linear;
 }
@@ -471,42 +753,45 @@ const SHEET_CSS = `
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: 16px;
+  padding: 10px 12px 18px 20px;
   gap: 14px;
   opacity: 0;
   transform: translate3d(0, 12px, 0);
   transition: opacity .18s linear, transform .18s cubic-bezier(.22,.61,.36,1);
 }
 .wrap.in { opacity: 1; transform: none; }
+
+/* the whole strip closes, not just the button at its end */
 .head {
   display: flex;
   align-items: center;
   gap: 12px;
   flex: none;
-}
-.title { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.state { font-size: 15px; color: #98a1b0; font-weight: 500; }
-.x {
-  width: 56px; height: 56px; flex: none;
-  border: 0; border-radius: 18px;
-  background: rgba(255,255,255,.10);
-  color: #fff;
-  font-size: 26px; line-height: 1;
+  min-height: 80px;
   cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
 }
-.x:active { transform: scale(.94); }
+.hl { flex: 1; min-width: 0; }
+.title, .state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.state { margin-top: 2px; font-size: 15px; font-weight: 600; color: var(--ns-accent); }
+.x {
+  width: 80px; height: 80px; flex: none;
+  border-radius: 50%;
+  background: rgba(242,244,247,.14);
+  display: flex; align-items: center; justify-content: center;
+  transition: transform .1s ease-out;
+}
+.x svg { width: 42px; height: 42px; }
+.x:active, .step:active, .act:active, .big:active .ring { transform: scale(.95); }
 
-.body { flex: 1; display: flex; gap: 14px; min-height: 0; }
-[hidden] { display: none !important; }
+.body { flex: 1; display: flex; gap: 16px; min-height: 0; }
 .track {
   position: relative;
-  flex: 1;
-  border-radius: 24px;
+  flex: none;
+  width: clamp(120px, 31%, 200px);
+  border-radius: 44px;
   overflow: hidden;
-  background: rgba(255,255,255,.08);
+  background: rgba(242,244,247,.07);
   touch-action: none;
   cursor: pointer;
 }
@@ -514,86 +799,196 @@ const SHEET_CSS = `
   position: absolute;
   left: 0; right: 0; top: 0;
   height: 100%;
-  background: var(--ns-accent);
-  opacity: .8;
+  background: linear-gradient(to bottom, var(--ns-accent), var(--ns-accent-strong));
   transform: translate3d(0, calc((1 - var(--ns-fill, 0)) * 100%), 0);
   transition: transform .16s cubic-bezier(.22,.61,.36,1);
 }
 .track.dragging .tfill { transition: none; }
-.tfill.from-top { transform: translate3d(0, calc(var(--ns-fill, 0) * -100%), 0); }
-/* with two tracks (a cover's position and tilt) each says which it is */
+.tfill.from-top {
+  transform: translate3d(0, calc(var(--ns-fill, 0) * -100%), 0);
+  background: linear-gradient(to bottom, var(--ns-accent-strong), var(--ns-accent));
+}
+.grip {
+  position: absolute;
+  left: 50%; top: 14px;
+  width: 44px; height: 6px; margin-left: -22px;
+  border-radius: 3px;
+  background: rgba(11,13,16,.35);
+}
+.tfill.from-top .grip { top: auto; bottom: 14px; }
+/* A cover that can tilt gets a second track: Position and Tilt side by side,
+   narrower, each labelled, the tilt's value inside its own track. --ns-fill
+   is set on the tilt track itself, so its fill does not follow the first. */
+.body.two .track { width: clamp(92px, 23%, 150px); }
 .tlab {
   position: absolute;
-  left: 0; right: 0; top: 14px;
+  left: 0; right: 0; top: 30px;
   text-align: center;
   font-size: 15px;
-  font-weight: 600;
-  color: rgba(255,255,255,.78);
-  text-shadow: 0 1px 4px rgba(0,0,0,.55);
+  font-weight: 700;
+  color: rgba(242,244,247,.85);
+  text-shadow: 0 1px 3px rgba(0,0,0,.5);
   pointer-events: none;
 }
 .tlab:empty { display: none; }
-.tval {
+.ttv {
   position: absolute;
   left: 0; right: 0; bottom: 18px;
   text-align: center;
-  font-size: 46px;
+  font-size: 32px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  text-shadow: 0 1px 4px rgba(0,0,0,.5);
   pointer-events: none;
-  color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0,0,0,.55);
 }
-/* a muted player: the volume is still shown, in grey */
-:host(.muted) .tval { color: #8e939b; }
-.steps { display: flex; flex-direction: column; gap: 14px; flex: none; width: 96px; }
-.step.on { background: var(--ns-accent); color: #0b0d10; }
-.step {
-  flex: 1;
-  border: 0;
-  border-radius: 22px;
-  background: rgba(255,255,255,.10);
-  color: #fff;
-  font-size: 34px;
-  font-weight: 600;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+
+.side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+/* the value, and on a player that can mute, the mute button at its end -
+   above the pill's +, lit while muted */
+.tvrow { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tvrow .tval { flex: 1; min-width: 0; }
+.mute {
+  flex: none;
+  width: 72px; height: 72px;
+  border-radius: 50%;
+  background: #1e232b;
+  display: flex; align-items: center; justify-content: center;
   transition: transform .1s ease-out;
 }
-.step:active { transform: scale(.95); }
-.step ha-icon { --mdc-icon-size: 40px; }
-
-.actions { display: flex; gap: 10px; flex: none; }
-.act {
-  flex: 1 1 0;
-  min-width: 0;
+.mute:active { transform: scale(.95); }
+.mute ha-icon { --mdc-icon-size: 34px; }
+.mute.on { background: var(--ns-accent); color: #0b0d10; }
+/* a muted player: the volume is still shown, in grey */
+:host(.muted) .tval { color: #8e939b; }
+.tval {
+  flex: none;
   height: 76px;
-  border: 0;
-  border-radius: 20px;
-  background: rgba(255,255,255,.10);
-  color: #fff;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+  display: flex;
+  align-items: center;
+  font-size: 68px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.steps {
+  flex: none;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  border-radius: 36px;
+  background: #1e232b;
+}
+.step {
+  flex: 1;
+  height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  transition: transform .1s ease-out;
+}
+.step svg { width: 36px; height: 36px; }
+.step ha-icon { --mdc-icon-size: 34px; }
+.steps i { flex: none; width: 2px; height: 32px; background: rgba(242,244,247,.12); }
+
+/* up to three actions as full-width rows, four as a 2x2 of tiles */
+.actions {
+  flex: 1;
+  min-height: 0;
+  /* on a tall Pro 120 they would grow into slabs */
+  max-height: 300px;
+  display: grid;
+  gap: 10px;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+.actions.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.act {
+  min-width: 0;
+  border-radius: 24px;
+  background: #1e232b;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+  font-size: 17px;
+  font-weight: 700;
+  text-align: left;
+  overflow: hidden;
+  transition: transform .1s ease-out;
+}
+.act span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act ha-icon { --mdc-icon-size: 26px; flex: none; }
+.actions.n4 .act, .actions.tiles .act {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0;
+  padding: 12px 10px 10px 14px;
+  font-size: 15px;
+}
+.actions.n4 .act ha-icon, .actions.tiles .act ha-icon { --mdc-icon-size: 28px; }
+.act.primary { background: var(--ns-accent); color: #0b0d10; }
+
+/* without a level: one big round button */
+.toggle { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.bigwrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.big {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  overflow: hidden;
-  padding: 0 6px;
+  gap: 14px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.ring {
+  width: min(220px, 46vmin);
+  height: min(220px, 46vmin);
+  border-radius: 50%;
+  padding: 7%;
+  background: var(--ns-halo);
   transition: transform .1s ease-out;
 }
-.act:active { transform: scale(.95); }
-.act.primary { background: var(--ns-accent); color: #14161a; }
-.act ha-icon { --mdc-icon-size: 28px; }
+.core {
+  width: 100%; height: 100%;
+  border-radius: 50%;
+  background: var(--ns-accent);
+  color: #0b0d10;
+  display: flex; align-items: center; justify-content: center;
+}
+.core ha-icon { --mdc-icon-size: 80px; }
+.big.off .ring { background: #16191f; }
+.big.off .core { background: #1e232b; color: #98a1b0; }
+.bigstate { font-size: 44px; font-weight: 700; text-align: center; }
+.toggle .actions {
+  flex: none;
+  height: 80px;
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
 `;
+
+const SVG_CLOSE = '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>';
+const SVG_ADD = '<svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>';
+const SVG_REMOVE = '<svg viewBox="0 0 24 24"><path d="M19 13H5v-2h14v2z"/></svg>';
+
+/* Untouched this long, the sheet closes itself. The app's panel setting
+   `popup_timeout` is the same idea; 30 s is its default. */
+const SHEET_TIMEOUT_MS = 30000;
+
+/* `color` with an alpha, for a hex or an rgb() colour; null for anything else
+   (a CSS name), where the caller keeps its fallback. */
+function rgbaOf(color, alpha) {
+  const c = String(color || '').trim();
+  let m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (m) {
+    const h = m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1];
+    const n = parseInt(h, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
+  return m ? `rgba(${m[1]},${m[2]},${m[3]},${alpha})` : null;
+}
 
 class NsSheet extends HTMLElement {
   constructor() {
@@ -603,86 +998,133 @@ class NsSheet extends HTMLElement {
       <style>${SHEET_CSS}</style>
       <div class="scrim"></div>
       <div class="wrap">
-        <div class="head">
-          <div style="flex:1;min-width:0">
+        <div class="head" role="button">
+          <div class="hl">
             <div class="title"></div>
             <div class="state"></div>
           </div>
-          <button class="x" aria-label="Close">&#10005;</button>
+          <button class="x" aria-label="Close">${SVG_CLOSE}</button>
         </div>
         <div class="body">
-          <div class="track main">
-            <div class="tfill"></div><div class="tlab"></div><div class="tval"></div>
-          </div>
+          <div class="track main"><div class="tfill"><div class="grip"></div></div><div class="tlab"></div></div>
           <div class="track tilt" hidden>
-            <div class="tfill"></div><div class="tlab"></div><div class="tval"></div>
+            <div class="tfill"><div class="grip"></div></div><div class="tlab"></div><div class="ttv"></div>
           </div>
-          <div class="steps">
-            <button class="step top" hidden></button>
-            <button class="step up" aria-label="Increase">+</button>
-            <button class="step down" aria-label="Decrease">&minus;</button>
+          <div class="side">
+            <div class="tvrow"><div class="tval"></div><button class="mute" hidden><ha-icon></ha-icon></button></div>
+            <div class="steps">
+              <button class="step down" aria-label="Decrease">${SVG_REMOVE}</button>
+              <i></i>
+              <button class="step up" aria-label="Increase">${SVG_ADD}</button>
+            </div>
           </div>
         </div>
-        <div class="actions"></div>
+        <div class="toggle">
+          <div class="bigwrap">
+            <button class="big"><span class="ring"><span class="core"><ha-icon></ha-icon></span></span><span class="blabel"></span></button>
+            <div class="bigstate"></div>
+          </div>
+        </div>
       </div>
     `;
-    this._scrim = this.shadowRoot.querySelector('.scrim');
-    this._wrap = this.shadowRoot.querySelector('.wrap');
-    this._title = this.shadowRoot.querySelector('.title');
-    this._state = this.shadowRoot.querySelector('.state');
-    this._track = this.shadowRoot.querySelector('.track.main');
+    const $ = (q) => this.shadowRoot.querySelector(q);
+    this._scrim = $('.scrim');
+    this._wrap = $('.wrap');
+    this._head = $('.head');
+    this._title = $('.title');
+    this._state = $('.state');
+    this._body = $('.body');
+    this._side = $('.side');
+    this._track = $('.track.main');
     this._tfill = this._track.querySelector('.tfill');
-    this._tval = this._track.querySelector('.tval');
     this._tlab = this._track.querySelector('.tlab');
-    this._tilt = this.shadowRoot.querySelector('.track.tilt');
-    this._tiltVal = this._tilt.querySelector('.tval');
+    this._tval = $('.tval');
+    this._tilt = $('.track.tilt');
     this._tiltFill = this._tilt.querySelector('.tfill');
     this._tiltLab = this._tilt.querySelector('.tlab');
-    this._top = this.shadowRoot.querySelector('.step.top');
-    this._up = this.shadowRoot.querySelector('.up');
-    this._down = this.shadowRoot.querySelector('.down');
-    this._active = { main: false, tilt: false };
-    this._actions = this.shadowRoot.querySelector('.actions');
+    this._tiltVal = this._tilt.querySelector('.ttv');
+    this._mute = $('.mute');
+    this._up = $('.up');
+    this._down = $('.down');
+    this._toggle = $('.toggle');
+    this._big = $('.big');
+    this._bigIcon = $('.core ha-icon');
+    this._bigLabel = $('.blabel');
+    this._bigState = $('.bigstate');
+    this._actions = document.createElement('div');
+    this._actions.className = 'actions';
+    this._side.append(this._actions);
+    this._trackActive = false;
+    this._tiltActive = false;
+    this._held = 0;
 
-    this.shadowRoot.querySelector('.x').addEventListener('click', () => this.close());
-    this._scrim.addEventListener('click', () => this.close());
-    // The two side buttons are +/- steps unless the card hands over actions for
-    // them (stepUp / stepDown): a cover with tilt makes them tilt open / close.
-    const side = (key, sign) => () => {
-      const a = this._opts[key];
-      if (a) { haptic(this, 'light'); a.run(); } else this._step(sign * this._opts.step);
+    // Opened from a tap, the sheet is on screen before that tap's click is
+    // delivered, and the click would land on whatever is now under the finger.
+    this.addEventListener('click', (e) => {
+      if (performance.now() - this._openedAt < 350) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
+    // every touch starts the auto-close count again; a finger held down (on
+    // the slider, mid-drag) stops it until it lifts
+    this.addEventListener('pointerdown', () => {
+      this._held++;
+      clearTimeout(this._autoTimer);
+    }, true);
+    const lifted = () => {
+      this._held = Math.max(0, this._held - 1);
+      this._armAuto();
     };
-    this._up.addEventListener('click', side('stepUp', +1));
-    // A third, above them, only when the card hands one over: the media card's
-    // mute, which lights up while the player is muted.
-    this._top.addEventListener('click', () => {
-      const a = this._opts.stepTop;
-      if (a) { haptic(this, 'light'); a.run(); }
+    this.addEventListener('pointerup', lifted, true);
+    this.addEventListener('pointercancel', lifted, true);
+
+    this._head.addEventListener('click', () => this.close());
+    this._scrim.addEventListener('click', () => this.close());
+    // The pill's - and + are steps unless the card hands over actions for them
+    // (stepUp / stepDown): a cover with tilt makes them tilt close and open.
+    this._up.addEventListener('click', () => {
+      if (this._opts.stepUp) this._run(this._opts.stepUp); else this._step(+this._opts.step);
     });
-    this._down.addEventListener('click', side('stepDown', -1));
+    this._down.addEventListener('click', () => {
+      if (this._opts.stepDown) this._run(this._opts.stepDown); else this._step(-this._opts.step);
+    });
+    this._mute.addEventListener('click', () => this._run(this._opts.stepTop));
+    this._big.addEventListener('click', () => this._run(this._bigAction));
 
     this._bindTrack(this._track, 'main');
     this._bindTrack(this._tilt, 'tilt');
   }
 
-  /* opts: {title, state, value 0..1, fromTop, step, accent, onInput(v), onCommit(v),
-            onTap(), muted, owner, label, actions:[{label, icon, primary, run}],
-            stepUp / stepDown: {icon, label, run} in place of the +/- steps,
-            stepTop: {icon, label, run, on} - a third button above them,
-            tilt: {value 0..1, label, fromTop, onInput(v), onCommit(v)} - a second track } */
+  /* The card that opened the sheet keeps it live: every render of that card
+     hands the sheet its options again (NsBaseCard._scheduleRender). */
+  ownedBy(card) { return !!card && this._owner === card; }
+
+  /* opts: {title, state, value 0..1, fromTop, step, accent, showLevel, enabled,
+            active (no level: whether it is on), onInput(v), onCommit(v),
+            actions:[{label, icon, primary, enabled, run}], owner (the card),
+            label - names the main track when there is a second one,
+            tilt: {value 0..1, label, fromTop, onInput(v), onCommit(v)},
+            stepUp / stepDown: {icon, label, run} in place of the + / - steps,
+            stepTop: {icon, label, run, on} - the mute button above the +,
+            muted - the value in grey, onTap() - a tap on the track (a drag
+            still sets the value) } */
   open(opts) {
-    this._opts = Object.assign({ step: 5, fromTop: false, accent: '#ffb74a' }, opts);
+    clearTimeout(this._closeTimer);
+    if (this._opts && this._opts.onClose) this._opts.onClose();
     this._owner = opts.owner || null;
-    this._tfill.classList.toggle('from-top', !!this._opts.fromTop);
-    this._actionsShown = null;
-    this._sideShown = null;
-    this._show(this._opts, true);
+    this._trackActive = false;
+    this._tiltActive = false;
+    this._held = 0;
+    this._openedAt = performance.now();
+    this.update(opts);
 
     const host = (window.NsPanelCards && window.NsPanelCards.sheetHost) || document.body;
     if (this.parentNode !== host) {
       this.style.position = host === document.body ? 'fixed' : 'absolute';
       host.appendChild(this);
     }
+    this._armAuto();
     // one frame so the transition has a starting point to run from
     requestAnimationFrame(() => {
       this._scrim.classList.add('in');
@@ -690,78 +1132,119 @@ class NsSheet extends HTMLElement {
     });
   }
 
-  ownedBy(card) { return !!this._owner && this._owner === card && !!this.parentNode; }
-
-  /* The owning card's fresh options, on every render of that card while the
-     sheet is open. The value is left alone under a finger on the track, so an
-     incoming state can never pull it away mid-drag. */
   update(opts) {
-    Object.assign(this._opts, opts);
-    this._show(this._opts, !this._active.main);
-  }
-
-  _show(opts, withValue) {
-    if (opts.accent !== this._accentShown) {
-      this._accentShown = opts.accent;
-      this.style.setProperty('--ns-accent', opts.accent);
+    this._opts = Object.assign({ step: 5, fromTop: false, accent: '#ffb74a',
+      showLevel: true, enabled: true }, opts);
+    const o = this._opts;
+    const accent = cssColor(o.accent);
+    this.style.setProperty('--ns-accent', accent);
+    this.style.setProperty('--ns-accent-strong', rgbaOf(accent, .62) || accent);
+    this.style.setProperty('--ns-glow', rgbaOf(accent, .22) || 'rgba(0,0,0,0)');
+    this.style.setProperty('--ns-halo', rgbaOf(accent, .18) || '#16191f');
+    // a singleton shared by every card, so the card opening it says the language
+    const lang = o.lang;
+    this.shadowRoot.querySelector('.x').setAttribute('aria-label', tr(lang, 'close'));
+    this.shadowRoot.querySelector('.up').setAttribute('aria-label', tr(lang, 'increase'));
+    this.shadowRoot.querySelector('.down').setAttribute('aria-label', tr(lang, 'decrease'));
+    this._title.textContent = o.title || '';
+    this._state.textContent = o.state || '';
+    this._body.style.display = o.showLevel ? '' : 'none';
+    this._toggle.style.display = o.showLevel ? 'none' : '';
+    this._body.style.opacity = o.enabled ? '' : '.45';
+    this._tfill.classList.toggle('from-top', !!o.fromTop);
+    if (!o.enabled || !o.showLevel) {
+      this._trackActive = false;
+      this._track.classList.remove('dragging');
     }
-    this._title.textContent = opts.title || '';
-    this._state.textContent = opts.state || '';
-    this.classList.toggle('muted', !!opts.muted);
-    if (withValue) this.setValue(opts.value);
+    this._body.querySelectorAll('.step').forEach((b) => { b.disabled = !o.enabled; });
+    if (!this._trackActive) this.setValue(o.value);
+    this.classList.toggle('muted', !!o.muted);
 
-    const tilt = opts.tilt || null;
+    const tilt = o.showLevel ? (o.tilt || null) : null;
     this._tilt.hidden = !tilt;
-    this._tiltFill.classList.toggle('from-top', !!(tilt && tilt.fromTop));
-    this._tlab.textContent = tilt ? (opts.label || '') : '';
-    this._tiltLab.textContent = tilt ? (tilt.label || '') : '';
-    if (tilt && !this._active.tilt) this._setTilt(tilt.value);
+    this._body.classList.toggle('two', !!tilt);
+    this._tlab.textContent = tilt ? (o.label || '') : '';
+    if (tilt) {
+      this._tiltFill.classList.toggle('from-top', !!tilt.fromTop);
+      this._tiltLab.textContent = tilt.label || '';
+      if (!this._tiltActive) this._setTilt(tilt.value);
+    }
+    // the pill: the card's own two actions, or the steps; redrawn only when
+    // what they are changes, not on every update
+    const stamp = [o.stepUp, o.stepDown].map((x) => (x ? x.icon : '')).join('|');
+    if (stamp !== this._pillShown) {
+      this._pillShown = stamp;
+      this._up.innerHTML = o.stepUp ? `<ha-icon icon="${o.stepUp.icon}"></ha-icon>` : SVG_ADD;
+      this._down.innerHTML = o.stepDown ? `<ha-icon icon="${o.stepDown.icon}"></ha-icon>` : SVG_REMOVE;
+    }
+    if (o.stepUp) this._up.setAttribute('aria-label', o.stepUp.label || '');
+    if (o.stepDown) this._down.setAttribute('aria-label', o.stepDown.label || '');
+    const top = o.showLevel ? (o.stepTop || null) : null;
+    this._mute.hidden = !top;
+    if (top) {
+      this._mute.classList.toggle('on', !!top.on);
+      this._mute.setAttribute('aria-label', top.label || '');
+      const icon = this._mute.firstChild;
+      if (icon.getAttribute('icon') !== top.icon) icon.setAttribute('icon', top.icon);
+    }
 
-    const sideStamp = [opts.stepUp, opts.stepDown, opts.stepTop]
-      .map((a) => (a ? `${a.icon}|${a.label || ''}|${a.on ? 1 : 0}` : '')).join(';');
-    if (sideStamp !== this._sideShown) {
-      this._sideShown = sideStamp;
-      [[this._up, opts.stepUp, '+', 'Increase'], [this._down, opts.stepDown, '\u2212', 'Decrease']]
-        .forEach(([el, a, text, label]) => {
-          el.innerHTML = a ? `<ha-icon icon="${a.icon}"></ha-icon>` : text;
-          el.setAttribute('aria-label', a ? (a.label || label) : label);
-        });
-      const top = opts.stepTop;
-      this._top.hidden = !top;
-      this._top.classList.toggle('on', !!(top && top.on));
-      if (top) {
-        this._top.innerHTML = `<ha-icon icon="${top.icon}"></ha-icon>`;
-        this._top.setAttribute('aria-label', top.label || '');
+    const all = (o.actions || []).slice(0, 4);
+    // without a level the primary action is the big button; the rest are tiles
+    const big = o.showLevel ? null : all.find((a) => a.primary) || null;
+    const list = all.filter((a) => a !== big);
+    this._bigAction = big;
+    if (!o.showLevel) {
+      this._big.style.display = big ? '' : 'none';
+      this._bigState.style.display = big ? 'none' : '';
+      this._bigState.textContent = o.state || '';
+      if (big) {
+        this._big.classList.toggle('off', o.active === false);
+        this._big.disabled = !o.enabled || big.enabled === false;
+        this._big.style.opacity = this._big.disabled ? '.4' : '';
+        this._bigIcon.setAttribute('icon', big.icon || 'mdi:power');
+        this._bigLabel.textContent = big.label;
       }
     }
-
-    // Rebuilt only when what they say changes (play -> pause), not per render.
-    const acts = opts.actions || [];
-    const stamp = acts.map((a) => `${a.label}|${a.icon}|${a.primary ? 1 : 0}`).join(';');
-    if (stamp === this._actionsShown) return;
-    this._actionsShown = stamp;
-    this._actions.innerHTML = '';
-    acts.forEach((a) => {
-      const b = document.createElement('button');
+    // the one actions element moves to where this mode draws it
+    const home = o.showLevel ? this._side : this._toggle;
+    if (this._actions.parentNode !== home) home.append(this._actions);
+    this._actions.className = 'actions' + (list.length === 4 ? ' n4' : '') +
+      (o.showLevel ? '' : ' tiles');
+    while (this._actions.children.length > list.length) this._actions.lastChild.remove();
+    list.forEach((a, i) => {
+      let b = this._actions.children[i];
+      if (!b) {
+        b = document.createElement('button');
+        b.append(document.createElement('ha-icon'), document.createElement('span'));
+        b.addEventListener('click', () => this._run(b._action));
+        this._actions.appendChild(b);
+      }
+      b._action = a;
       b.className = 'act' + (a.primary ? ' primary' : '');
-      b.innerHTML = (a.icon ? `<ha-icon icon="${a.icon}"></ha-icon>` : '') +
-        `<span>${a.label}</span>`;
-      b.addEventListener('click', () => {
-        haptic(this, 'light');
-        // No action closes the sheet: it updates in place, so the result of a
-        // tap shows here, and a wrong tap is one more tap to undo - not a
-        // long-press to come back. The X and the scrim close it.
-        a.run();
-      });
-      this._actions.appendChild(b);
+      b.disabled = !o.enabled || a.enabled === false;
+      b.style.opacity = b.disabled ? '.35' : '';
+      b.firstChild.setAttribute('icon', a.icon || '');
+      b.firstChild.style.display = a.icon ? '' : 'none';
+      b.lastChild.textContent = a.label;
     });
-    this._actions.style.display = acts.length ? '' : 'none';
+    this._actions.style.display = list.length ? '' : 'none';
+  }
+
+  /* No button closes the sheet: it updates in place, so the result of a tap
+     shows here, and a wrong tap is one more tap to undo - not a long-press to
+     come back. The X, the title strip, a tap outside and 30 s untouched close
+     it. */
+  _run(a) {
+    if (!a || !this._opts.enabled || a.enabled === false) return;
+    haptic(this, 'light');
+    a.run();
   }
 
   setValue(v) {
     this._value = clamp(v, 0, 1);
     this.style.setProperty('--ns-fill', String(this._value));
-    this._tval.textContent = Math.round(this._value * 100) + '%';
+    const format = this._opts && this._opts.format;
+    this._tval.textContent = format ? format(this._value) : Math.round(this._value * 100) + '%';
   }
 
   // the second track keeps its value on its own element, so it does not
@@ -773,14 +1256,26 @@ class NsSheet extends HTMLElement {
   }
 
   close() {
+    clearTimeout(this._closeTimer);
+    clearTimeout(this._autoTimer);
     this._owner = null;
+    this._trackActive = false;
+    this._tiltActive = false;
+    if (this._opts && this._opts.onClose) this._opts.onClose();
     this._scrim.classList.remove('in');
     this._wrap.classList.remove('in');
     const done = () => { if (this.parentNode) this.parentNode.removeChild(this); };
-    setTimeout(done, 200);
+    this._closeTimer = setTimeout(done, 200);
+  }
+
+  _armAuto() {
+    clearTimeout(this._autoTimer);
+    if (this._held > 0 || !this.parentNode) return;
+    this._autoTimer = setTimeout(() => this.close(), SHEET_TIMEOUT_MS);
   }
 
   _step(delta) {
+    if (!this._opts.enabled || !this._opts.showLevel) return;
     haptic(this, 'light');
     const v = clamp(this._value + delta / 100, 0, 1);
     this.setValue(v);
@@ -788,71 +1283,63 @@ class NsSheet extends HTMLElement {
     if (this._opts.onCommit) this._opts.onCommit(v);
   }
 
-  /* which: 'main' (this._opts) or 'tilt' (this._opts.tilt). */
+  /* Each track is absolute: the touch position IS the value. It is a dedicated
+     full-height surface, so there is nothing to be precise about. fromTop
+     only changes where the fill is anchored, never the mapping: the top of a
+     track is always "more", so the finger sits on the boundary. With an
+     onTap (a player that can mute), a touch is not a value yet: a tap runs
+     onTap, a drag past 6 px sets the value. */
   _bindTrack(t, which) {
-    let active = false;
-    const o = () => (which === 'tilt' ? (this._opts.tilt || {}) : this._opts);
-    const put = (v) => (which === 'tilt' ? this._setTilt(v) : this.setValue(v));
-    const now = () => (which === 'tilt' ? this._tiltValue : this._value);
-
-    // the sheet's track is absolute: touch position IS the value. It is a
-    // dedicated full-height surface, so there is nothing to be precise about.
-    // fromTop only changes where the fill is anchored, never the mapping: the
-    // top of the track is always "more", so your finger sits on the boundary.
     const valueAt = (clientY) => {
       const r = t.getBoundingClientRect();
       return clamp(1 - (clientY - r.top) / r.height, 0, 1);
     };
-
-    // With an onTap (the media sheet: mute) a touch is not a value yet. It
-    // becomes a drag after 8px of movement, and a release short of that is the
-    // tap. Without one, the touch point is the value at once, as it always was.
-    let dragging = false;
-    let sx = 0;
-    let sy = 0;
-    const set = (clientY) => {
-      const v = valueAt(clientY);
-      put(v);
-      if (o().onInput) o().onInput(v);
-    };
+    const hooks = () => (which === 'tilt' ? (this._opts.tilt || {}) : this._opts);
+    const show = (v) => (which === 'tilt' ? this._setTilt(v) : this.setValue(v));
+    const flag = (on) => { if (which === 'tilt') this._tiltActive = on; else this._trackActive = on; };
+    const active = () => (which === 'tilt' ? this._tiltActive : this._trackActive);
+    let y0 = 0;
+    let pending = false;
 
     t.addEventListener('pointerdown', (e) => {
-      active = true;
-      this._active[which] = true;
-      sx = e.clientX;
-      sy = e.clientY;
+      if (!this._opts.enabled || !this._opts.showLevel) return;
+      flag(true);
       t.setPointerCapture(e.pointerId);
       t.classList.add('dragging');
-      dragging = !o().onTap;
-      if (dragging) {
-        set(e.clientY);
-        haptic(this, 'selection');
-      }
+      y0 = e.clientY;
+      pending = which === 'main' && typeof this._opts.onTap === 'function';
+      if (pending) return;
+      const v = valueAt(e.clientY);
+      show(v);
+      if (hooks().onInput) hooks().onInput(v);
+      haptic(this, 'selection');
     });
     t.addEventListener('pointermove', (e) => {
-      if (!active) return;
-      if (!dragging) {
-        if (Math.abs(e.clientX - sx) < 8 && Math.abs(e.clientY - sy) < 8) return;
-        dragging = true;
-        haptic(this, 'selection');
-      }
-      set(e.clientY);
+      if (!active()) return;
+      if (pending && Math.abs(e.clientY - y0) < 6) return;
+      pending = false;
+      const v = valueAt(e.clientY);
+      show(v);
+      if (hooks().onInput) hooks().onInput(v);
     });
-    const end = (cancelled) => {
-      if (!active) return;
-      active = false;
-      this._active[which] = false;
+    t.addEventListener('pointerup', () => {
+      if (!active()) return;
+      flag(false);
       t.classList.remove('dragging');
-      if (dragging) {
-        if (o().onCommit) o().onCommit(now());
-      } else if (!cancelled && o().onTap) {
+      if (pending) {
+        pending = false;
         haptic(this, 'light');
-        o().onTap();
+        this._opts.onTap();
+        return;
       }
-      dragging = false;
-    };
-    t.addEventListener('pointerup', () => end(false));
-    t.addEventListener('pointercancel', () => end(true));
+      const v = which === 'tilt' ? this._tiltValue : this._value;
+      if (hooks().onCommit) hooks().onCommit(v);
+    });
+    t.addEventListener('pointercancel', () => {
+      flag(false);
+      pending = false;
+      t.classList.remove('dragging');
+    });
   }
 }
 customElements.define('ns-sheet', NsSheet);
@@ -861,6 +1348,33 @@ let _sheet = null;
 function sheet() {
   if (!_sheet) _sheet = document.createElement('ns-sheet');
   return _sheet;
+}
+
+/* HA omits current brightness while a light is off. Supported modes are
+   the capability contract; a running on/off effect may restrict it further. */
+function lightCapabilities(s) {
+  const attrs = s && s.attributes || {};
+  const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
+  const brightness = !(isOn(s) && attrs.color_mode === 'onoff') &&
+    !modes.includes('onoff') &&
+    modes.some((m) => ['brightness', 'color_temp', 'hs', 'xy', 'rgb', 'rgbw', 'rgbww', 'white'].includes(m));
+  const color = brightness && modes.some((m) => ['hs', 'xy', 'rgb', 'rgbw', 'rgbww'].includes(m));
+  return { available: !isBroken(s), brightness, color,
+    temperature: brightness && (modes.includes('color_temp') || color) };
+}
+
+function lightPresetAllowed(s, p) {
+  const c = lightCapabilities(s);
+  if (!c.available) return false;
+  if (p.scene != null || p.brightness_pct === 0) return true;
+  if (p.brightness_pct !== undefined && !c.brightness) return false;
+  if (p.rgb_color !== undefined && !c.color) return false;
+  if (p.color_temp_kelvin !== undefined && !c.temperature) return false;
+  if (p.effect !== undefined) {
+    const a = s.attributes || {};
+    if (!(a.supported_features & 4) || !Array.isArray(a.effect_list) || !a.effect_list.includes(p.effect)) return false;
+  }
+  return true;
 }
 
 /* ================================================================== *
@@ -891,6 +1405,8 @@ class NsBaseCard extends HTMLElement {
         `this card takes ${this.constructor.domain}.*`
       );
     }
+    this._onCancel();
+    this._explicitPresets = Array.isArray(config.presets);
     this._config = Object.assign({
       title: null,
       name: null,            // the original spelling of title; still honoured
@@ -924,16 +1440,39 @@ class NsBaseCard extends HTMLElement {
   set hass(hass) {
     const prev = this._hass;
     this._hass = hass;
+    // The user's language, resolved once per hass rather than once per word.
+    const lang = langOf(hass);
+    const relang = lang !== this._lang;
+    this._lang = lang;
     if (!this._config) return;
     // Diff down to the one entity we care about. HA pushes a new hass object on
     // every state change in the house; on this hardware that is the difference
-    // between a smooth panel and a stuttering one.
+    // between a smooth panel and a stuttering one. A language change is the
+    // one thing besides the entity that changes what the card says.
     const id = this._config.entity;
-    if (prev && prev.states[id] === hass.states[id]) return;
+    if (prev && !relang && prev.states[id] === hass.states[id]) return;
     this._sync(false);
   }
 
   get hass() { return this._hass; }
+
+  /* A word in the Home Assistant user's language. */
+  _t(key, ...args) { return tr(this._lang, key, ...args); }
+
+  /* A preset's label: its own name when it has one; a default preset carries
+     an `i18n` key instead, so "Low" reads "Laag" on a Dutch panel. */
+  _presetLabel(p, fallback) {
+    return p.i18n ? this._t(p.i18n) : (p.name || fallback);
+  }
+
+  /* The chips are built once in _build(); a language change relabels them. */
+  _labelChips(fallback) {
+    if (!this._elPresets) return;
+    const list = this._config.presets;
+    Array.from(this._elPresets.children).forEach((b, i) => {
+      if (list[i]) setText(b, this._presetLabel(list[i], fallback(list[i])));
+    });
+  }
 
   /* HA asks the class for its GUI editor; each card registers one under its
      own tag. See the editor section near the bottom of this file. */
@@ -949,7 +1488,11 @@ class NsBaseCard extends HTMLElement {
   getLayoutOptions() { return { grid_rows: this.getCardSize(), grid_columns: 6 }; }
 
   connectedCallback() { this._build(); if (this._hass) this._sync(true); }
-  disconnectedCallback() { this._cancelPress(); }
+  disconnectedCallback() {
+    this._cancelPress();
+    // a card leaving the page (a dashboard edit, a view change) takes its sheet with it
+    if (_sheet && _sheet.ownedBy(this)) _sheet.close();
+  }
 
   /* ---- state helpers ---- */
 
@@ -958,7 +1501,7 @@ class NsBaseCard extends HTMLElement {
   }
 
   _accent() {
-    return this._config.accent || this.constructor.accent;
+    return cssColor(this._config.accent || this.constructor.accent);
   }
 
   /* What the card calls the thing. `title` wins, `name` is the older spelling
@@ -1032,17 +1575,27 @@ class NsBaseCard extends HTMLElement {
       this._raf = null;
       this._render();
       this._syncMirror();
-      // An open sheet is live: whatever changed on the card - the next track,
-      // play turning to pause, a volume set from elsewhere - goes into it too.
-      if (_sheet && _sheet.ownedBy(this)) _sheet.update(this._sheetOpts());
     });
+  }
+
+  /* An open sheet is live: whatever changed on the card - the next track, play
+     turning to pause, a volume set from elsewhere - goes into it too. Each
+     control card's _render ends with this. */
+  _refreshSheet() {
+    if (_sheet && _sheet.ownedBy(this)) _sheet.update(this._sheetOpts());
   }
 
   _sync() { this._scheduleRender(); }
 
   /* The long-press sheet. Each card states what goes in it in _sheetOpts();
      the sheet keeps the card as its owner so _scheduleRender can refresh it. */
-  _openSheet() { sheet().open(Object.assign(this._sheetOpts(), { owner: this })); }
+  // whether the sheet on screen is this card's (upstream's name, kept for its tests)
+  get _sheetOpen() { return !!_sheet && _sheet.ownedBy(this); }
+
+  _openSheet() {
+    if (isBroken(this._stateObj)) return;
+    sheet().open(Object.assign(this._sheetOpts(), { owner: this }));
+  }
 
   /* ---- service calls ---- */
 
@@ -1081,16 +1634,19 @@ class NsBaseCard extends HTMLElement {
       startValue: this._displayValue(),
     };
     this._dragging = false;
-    if (this._config.long_press !== 'none') {
-      this._pressTimer = setTimeout(() => {
+    this._pressTimer = setTimeout(() => {
         this._pressTimer = null;
         if (!this._p || this._p.axis) return;
         this._p.consumed = true;
-        this._haptic('medium');
-        this._openSheet();
+        if (this._longPressActs()) this._haptic('medium');
+        this._longPress();
       }, this._config.long_press_ms);
-    }
   }
+
+  _shortPress() { this._onTap(); }
+  _longPress() { if (this._config.long_press !== 'none') this._openSheet(); }
+  _longPressActs() { return this._config.long_press !== 'none'; }
+  _canDrag() { return true; }
 
   _onMove(e) {
     const p = this._p;
@@ -1109,6 +1665,11 @@ class NsBaseCard extends HTMLElement {
       // fighting for it. Which way that is follows fill_direction.
       if (this._config.swipe_safe && aac >= aal) {
         p.axis = 'pass';
+        this._cancelPress();
+        return;
+      }
+      if (!this._canDrag()) {
+        p.consumed = true;
         this._cancelPress();
         return;
       }
@@ -1150,7 +1711,7 @@ class NsBaseCard extends HTMLElement {
       this._haptic('light');
     } else if (!p.axis && Date.now() - p.t < this._config.long_press_ms) {
       this._haptic('light');
-      this._onTap();
+      this._shortPress();
     }
     this._reset();
   }
@@ -1215,10 +1776,16 @@ class NsPanelLightCard extends NsBaseCard {
 
   static get defaultPresets() {
     return [
-      { name: 'Low', brightness_pct: 15 },
-      { name: 'Mid', brightness_pct: 50 },
-      { name: 'Full', brightness_pct: 100 },
+      { name: 'Low', i18n: 'lightLow', brightness_pct: 15 },
+      { name: 'Mid', i18n: 'lightMid', brightness_pct: 50 },
+      { name: 'Full', i18n: 'lightFull', brightness_pct: 100 },
     ];
+  }
+
+  _canDrag() { return lightCapabilities(this._stateObj).brightness; }
+
+  _presets() {
+    return this._explicitPresets || this._canDrag() ? this._config.presets : [];
   }
 
   _entityValue() {
@@ -1328,7 +1895,7 @@ class NsPanelLightCard extends NsBaseCard {
         const b = document.createElement('button');
         b.className = 'chip';
         b.type = 'button';
-        b.textContent = p.name || `${p.brightness_pct}%`;
+        b.textContent = this._presetLabel(p, `${p.brightness_pct}%`);
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           this._haptic('light');
@@ -1344,6 +1911,7 @@ class NsPanelLightCard extends NsBaseCard {
   }
 
   _applyPreset(p) {
+    if (!lightPresetAllowed(this._stateObj, p)) return;
     const data = {};
     if (p.brightness_pct !== undefined) data.brightness_pct = p.brightness_pct;
     if (p.color_temp_kelvin !== undefined) data.color_temp_kelvin = p.color_temp_kelvin;
@@ -1360,9 +1928,23 @@ class NsPanelLightCard extends NsBaseCard {
     this._call('light', 'turn_on', data);
   }
 
-  _onTap() { this._call('light', 'toggle'); }
+  _shortPress() {
+    if (this._config.swap_press_actions === true) {
+      if (this._config.long_press !== 'none') this._openSheet();
+    } else this._onTap();
+  }
+
+  _longPress() {
+    if (this._config.swap_press_actions === true) this._onTap();
+    else super._longPress();
+  }
+
+  _longPressActs() { return this._config.swap_press_actions === true || super._longPressActs(); }
+
+  _onTap() { if (!isBroken(this._stateObj)) this._call('light', 'toggle'); }
 
   _commit(v) {
+    if (isBroken(this._stateObj) || !this._canDrag()) return;
     const pct = Math.round(v * 100);
     if (pct <= 0) this._call('light', 'turn_off');
     else this._call('light', 'turn_on', { brightness_pct: pct });
@@ -1370,20 +1952,27 @@ class NsPanelLightCard extends NsBaseCard {
 
   _sheetOpts() {
     const s = this._stateObj;
-    const acts = (this._config.presets || []).slice(0, 3).map((p) => ({
-      label: p.name || `${p.brightness_pct}%`,
+    const acts = this._presets().slice(0, 3).map((p) => ({
+      label: this._presetLabel(p, `${p.brightness_pct}%`),
       icon: p.icon || 'mdi:lightbulb-on-outline',
+      enabled: lightPresetAllowed(s, p),
       run: () => this._applyPreset(p),
     }));
     acts.push({
-      label: isOn(s) ? 'Turn off' : 'Turn on',
+      label: this._t(isOn(s) ? 'turnOff' : 'turnOn'),
       icon: isOn(s) ? 'mdi:lightbulb-off' : 'mdi:lightbulb-on',
       primary: true,
-      run: () => this._call('light', 'toggle'),
+      run: () => {
+        if (!isBroken(this._stateObj)) this._call('light', isOn(s) ? 'turn_off' : 'turn_on');
+      },
     });
     return {
       title: this._title(),
-      state: isOn(s) ? 'On' : 'Off',
+      state: this._t(isBroken(s) ? 'unavailable' : (isOn(s) ? 'on' : 'off')),
+      lang: this._lang,
+      showLevel: this._canDrag(),
+      active: isOn(s),
+      enabled: !isBroken(s),
       value: this._displayValue(),
       accent: this._liveAccent(),
       step: this._config.step,
@@ -1403,7 +1992,9 @@ class NsPanelLightCard extends NsBaseCard {
     const s = this._stateObj;
     const broken = isBroken(s);
     const on = isOn(s);
-    const v = this._displayValue();
+    const dimmable = this._canDrag();
+    if (!dimmable || broken) { this._local = null; this._localUntil = 0; }
+    const v = dimmable ? this._displayValue() : (on ? 1 : 0);
     const pct = Math.round(v * 100);
 
     this._card.classList.toggle('unavailable', broken);
@@ -1418,14 +2009,25 @@ class NsPanelLightCard extends NsBaseCard {
       cfg.icon || (s && s.attributes.icon) || (on ? 'mdi:lightbulb-on' : 'mdi:lightbulb-outline'));
     this._elName.textContent = this._title();
 
-    if (this._valueShown !== pct || this._onShown !== on) {
-      this._valueShown = pct;
-      this._onShown = on;
-      // show_value: false leaves the big number out (its plate goes with it,
-      // through .value:empty); the state line under the name keeps the level.
-      this._elValue.innerHTML = on && this._config.show_value ? `${pct}<small>%</small>` : '';
-      this._elSub.textContent = broken ? 'Unavailable' : (on ? `On · ${pct}%` : 'Off');
+    const value = dimmable && on && cfg.show_value ? `${pct}<small>%</small>` : '';
+    if (this._valueShown !== value) {
+      this._valueShown = value;
+      // show_value: false (or a light without a level) leaves the big number
+      // out; its plate goes with it, through .value:empty, and the state line
+      // under the name keeps the level.
+      this._elValue.innerHTML = value;
+      this._elValue.style.display = value ? '' : 'none';
     }
+    this._elSub.textContent = broken ? this._t('unavailable')
+      : (on ? (dimmable ? this._t('onPct', pct) : this._t('on')) : this._t('off'));
+    setText(this._elBadge, this._t('offline'));
+    this._labelChips((p) => `${p.brightness_pct}%`);
+    this._elPresets.style.display = cfg.show_presets && this._presets().length ? '' : 'none';
+    Array.from(this._elPresets.children).forEach((button, i) => {
+      button.disabled = !lightPresetAllowed(s, cfg.presets[i]);
+      button.style.opacity = button.disabled ? '.35' : '';
+    });
+    this._refreshSheet();
   }
 }
 
@@ -1454,9 +2056,9 @@ class NsPanelCoverCard extends NsBaseCard {
 
   static get defaultPresets() {
     return [
-      { name: 'Open', position: 100 },
-      { name: 'Half', position: 50 },
-      { name: 'Shut', position: 0 },
+      { name: 'Open', i18n: 'coverPresetOpen', position: 100 },
+      { name: 'Half', i18n: 'coverPresetHalf', position: 50 },
+      { name: 'Shut', i18n: 'coverPresetShut', position: 0 },
     ];
   }
 
@@ -1551,7 +2153,7 @@ class NsPanelCoverCard extends NsBaseCard {
         const b = document.createElement('button');
         b.className = 'chip';
         b.type = 'button';
-        b.textContent = p.name || `${p.position}%`;
+        b.textContent = this._presetLabel(p, `${p.position}%`);
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           this._haptic('light');
@@ -1631,13 +2233,14 @@ class NsPanelCoverCard extends NsBaseCard {
         run: () => this._call('cover', 'close_cover_tilt') } : null,
       fromTop: true,
       accent: this._accent(),
+      lang: this._lang,
       step: this._config.step,
       actions: [
-        { label: 'Open', icon: 'mdi:arrow-up',
+        { label: this._t('coverOpen'), icon: 'mdi:arrow-up',
           run: () => this._call('cover', 'open_cover') },
-        { label: 'Stop', icon: 'mdi:stop', primary: true,
+        { label: this._t('coverStop'), icon: 'mdi:stop', primary: true,
           run: () => this._call('cover', 'stop_cover') },
-        { label: 'Close', icon: 'mdi:arrow-down',
+        { label: this._t('coverClose'), icon: 'mdi:arrow-down',
           run: () => this._call('cover', 'close_cover') },
       ],
       onInput: (v) => {
@@ -1651,11 +2254,13 @@ class NsPanelCoverCard extends NsBaseCard {
 
   _stateText(s, pct) {
     if (!s) return '';
-    if (s.state === 'opening') return 'Opening';
-    if (s.state === 'closing') return 'Closing';
+    if (s.state === 'opening') return this._t('coverOpening');
+    if (s.state === 'closing') return this._t('coverClosing');
     const p = pct === undefined ? s.attributes.current_position : pct;
-    if (typeof p === 'number') return p >= 99 ? 'Open' : (p <= 0 ? 'Closed' : `${p}% open`);
-    return s.state === 'open' ? 'Open' : 'Closed';
+    if (typeof p === 'number') {
+      return p >= 99 ? this._t('open') : (p <= 0 ? this._t('closed') : this._t('coverPercentOpen', p));
+    }
+    return this._t(s.state === 'open' ? 'open' : 'closed');
   }
 
   _render() {
@@ -1680,15 +2285,20 @@ class NsPanelCoverCard extends NsBaseCard {
       (pct >= 99 ? 'mdi:blinds-open' : pct <= 0 ? 'mdi:blinds' : 'mdi:blinds-horizontal'));
     this._elName.textContent = this._title();
 
-    if (this._valueShown !== pct || this._movingShown !== moving) {
+    if (this._valueShown !== pct || this._movingShown !== moving ||
+        this._langShown !== this._lang) {
       this._valueShown = pct;
       this._movingShown = moving;
+      this._langShown = this._lang;
       // show_value: false leaves the number and its box out; the state line
       // says "62% open" anyway
       this._elValue.innerHTML = this._config.show_value === false ? ''
         : (broken ? '&mdash;' : `${pct}<small>%</small>`);
-      this._elSub.textContent = broken ? 'Unavailable' : this._stateText(s, pct);
+      this._elSub.textContent = broken ? this._t('unavailable') : this._stateText(s, pct);
     }
+    setText(this._elBadge, this._t('offline'));
+    this._labelChips((p) => `${p.position}%`);
+    this._refreshSheet();
   }
 }
 
@@ -1812,6 +2422,7 @@ const INFO_CSS = `
   text-overflow: ellipsis;
 }
 .tile.alert .ts { color: var(--ns-accent); }
+.tile.alert.own .tn { color: var(--ns-accent); }
 .grid[data-cols="3"] .tile { padding: 0 8px; gap: 8px; }
 .grid[data-cols="3"] .tile ha-icon { --mdc-icon-size: 20px; }
 .grid[data-cols="3"] .tile .tn { font-size: 14px; }
@@ -1863,6 +2474,16 @@ const INFO_CSS = `
 .fc ha-icon { --mdc-icon-size: 22px; margin: 2px 0; }
 .fc .dt { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .fc .dt span { font-weight: 500; opacity: .55; margin-left: 2px; }
+/* the rain under the temperature: blue when it is worth noticing */
+.fc .dr {
+  margin-top: 3px; font-size: 12px; font-weight: 600; line-height: 14px;
+  color: var(--ns-muted); font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fc .dr.wet { color: #7cc4ff; }
+.fconly .row, .fconly .sub { display: none; }
+.fconly .content { justify-content: center; }
+.fconly .fc { margin-top: 10px; }
 `;
 
 /* Icons by device_class, so a sensor card with no icon still looks like the
@@ -1945,6 +2566,54 @@ function moreInfo(node, entityId) {
   fireEvent(node, 'hass-more-info', { entityId });
 }
 
+/* A `tap_action` in Home Assistant's own shape - the one Mushroom and the
+   built-in cards take - so a config written for those moves across unchanged.
+   Only an object with an `action` counts; anything else means "not set", and
+   the card does what it did before. */
+function hasAction(a) {
+  return !!a && typeof a === 'object' && typeof a.action === 'string';
+}
+
+/* Inside the HA frontend the action is handed to HA itself through the
+   `hass-action` event: that is exactly the code path Mushroom uses, so
+   `confirmation`, `assist`, `fire-dom-event` and whatever HA adds next all
+   work without a line of ours. Outside it - the kiosk page, the bench - nothing
+   listens for that event, so the actions that make sense without a frontend
+   are run here. `navigate` is not one of them: there are no views to go to. */
+function runAction(node, hass, entityId, action) {
+  if (customElements.get('home-assistant')) {
+    fireEvent(node, 'hass-action', {
+      config: { entity: entityId, tap_action: action },
+      action: 'tap',
+    });
+    return;
+  }
+  switch (action.action) {
+    case 'more-info':
+      moreInfo(node, action.entity || entityId);
+      break;
+    case 'toggle':
+      if (hass && entityId) hass.callService('homeassistant', 'toggle', { entity_id: entityId });
+      break;
+    case 'perform-action':
+    case 'call-service': {
+      const name = String(action.perform_action || action.service || '');
+      const dot = name.indexOf('.');
+      if (!hass || dot < 1) break;
+      // The kiosk's callService has no target argument; HA takes the same keys
+      // as service data, so the target is folded in.
+      hass.callService(name.slice(0, dot), name.slice(dot + 1),
+        Object.assign({}, action.data || action.service_data, action.target));
+      break;
+    }
+    case 'url':
+      if (action.url_path) window.open(action.url_path);
+      break;
+    default:
+      break;
+  }
+}
+
 class NsInfoCard extends HTMLElement {
   constructor() {
     super();
@@ -1989,9 +2658,13 @@ class NsInfoCard extends HTMLElement {
     const prev = this._hass;
     this._hass = hass;
     if (_graphView && _graphView.ownedBy(this)) _graphView.hass = hass;
+    // resolved once per hass; a change of language re-renders like a state would
+    const lang = langOf(hass);
+    const relang = lang !== this._lang;
+    this._lang = lang;
     if (!this._config) return;
     this._afterHass(prev);
-    if (prev) {
+    if (prev && !relang) {
       const ids = this._entityIds();
       let changed = false;
       for (let i = 0; i < ids.length; i++) {
@@ -2023,7 +2696,10 @@ class NsInfoCard extends HTMLElement {
 
   _state(id) { return this._hass ? this._hass.states[id] : null; }
 
-  _accent() { return this._config.accent || this.constructor.accent; }
+  /* A word in the Home Assistant user's language. */
+  _t(key, ...args) { return tr(this._lang, key, ...args); }
+
+  _accent() { return cssColor(this._config.accent || this.constructor.accent); }
 
   _title() {
     const s = this._stateObj;
@@ -2046,9 +2722,8 @@ class NsInfoCard extends HTMLElement {
   _bindMoreInfo(surface, entityIdFn) {
     surface.addEventListener('click', () => {
       if (this._longPressed()) return;
-      if (!this._config.more_info) return;
       const id = entityIdFn ? entityIdFn() : this._config.entity;
-      if (id) moreInfo(this, id);
+      this._tap(id);
     });
   }
 
@@ -2096,6 +2771,22 @@ class NsInfoCard extends HTMLElement {
     });
   }
 
+  /* What a tap on `entityId` does. A `tap_action` wins - the item's own, then
+     the card's - so a reading can double as a switch for the thing it
+     measures; without one it is more-info, and `more_info: false` turns that
+     off. Only the cards whose defaults list `tap_action` read it, so the option
+     cannot quietly work on a card whose README and editor do not offer it. */
+  _tap(entityId, itemAction) {
+    const own = 'tap_action' in this.constructor.defaultOptions
+      ? this._config.tap_action : null;
+    const action = hasAction(itemAction) ? itemAction : (hasAction(own) ? own : null);
+    if (action) {
+      runAction(this, this._hass, entityId, action);
+      return;
+    }
+    if (this._config.more_info && entityId) moreInfo(this, entityId);
+  }
+
   /* The opening of every info card's shadow DOM: tokens, height, accent. */
   /* A card with CSS of its own returns it here; _shell puts it after INFO_CSS
      so it can override. Forgetting this leaves a card's markup completely
@@ -2124,7 +2815,7 @@ class NsPanelSensorCard extends NsInfoCard {
   static get defaultOptions() {
     return {
       decimals: null, unit: null, min: null, max: null, bar: null,
-      severity: null, secondary: null, long_press: 'graph',
+      severity: null, secondary: null, long_press: 'graph', tap_action: null,
     };
   }
 
@@ -2207,7 +2898,7 @@ class NsPanelSensorCard extends NsInfoCard {
     const sev = this._severityColour(n);
     if (sev !== this._sevShown) {
       this._sevShown = sev;
-      const accent = sev || this._accent();
+      const accent = sev ? cssColor(sev) : this._accent();
       const tint = tintStops(accent);
       this._card.style.setProperty('--ns-accent', accent);
       this._card.style.setProperty('--ns-fill-strong', tint.strong);
@@ -2232,8 +2923,9 @@ class NsPanelSensorCard extends NsInfoCard {
       this._elValue.innerHTML = unit && !broken ? `${text}<small>${unit}</small>` : text;
     }
 
+    setText(this._elBadge, this._t('offline'));
     const sec = cfg.secondary ? this._state(cfg.secondary) : null;
-    const subText = broken ? 'Unavailable'
+    const subText = broken ? this._t('unavailable')
       : (sec ? `${friendly(sec, cfg.secondary)} ${fmt(numeric(sec), null)}${unitOf(sec)}` : '');
     if (this._subShown !== subText) {
       this._subShown = subText;
@@ -2254,7 +2946,7 @@ class NsPanelSensorsCard extends NsInfoCard {
   static get cardType() { return 'nspanel-sensors-card'; }
   static get requiresEntity() { return false; }
   static get accent() { return '#7cc4ff'; }
-  static get defaultOptions() { return { entities: [], show_icons: true, long_press: 'graph' }; }
+  static get defaultOptions() { return { entities: [], show_icons: true, long_press: 'graph', tap_action: null }; }
 
   static getStubConfig(hass) {
     const found = hass && hass.states
@@ -2270,10 +2962,10 @@ class NsPanelSensorsCard extends NsInfoCard {
     }
   }
 
-  /* Each item is either "sensor.x" or {entity, name, icon, unit, decimals} -
-     or {clock: true, name, icon, hour_24, show_seconds}: the time on this
-     panel's own clock, as the clock card shows it, rather than a sensor.time
-     that only moves when HA gets round to telling the panel. */
+  /* Each item is either "sensor.x" or {entity, name, icon, unit, decimals,
+     tap_action} - or {clock: true, name, icon, hour_24, show_seconds}: the
+     time on this panel's own clock, as the clock card shows it, rather than a
+     sensor.time that only moves when HA gets round to telling the panel. */
   get _items() {
     const list = Array.isArray(this._config.entities) ? this._config.entities : [];
     return list
@@ -2328,7 +3020,7 @@ class NsPanelSensorsCard extends NsInfoCard {
         '<div class="ctext"><div class="cv"></div><div class="cl"></div></div>';
       cell.addEventListener('click', () => {
         if (this._longPressed()) return;
-        if (this._config.more_info && item.entity) moreInfo(this, item.entity);
+        this._tap(item.entity, item.tap_action);
       });
       if (item.entity && this._config.long_press !== 'none') {
         this._bindLongPress(cell, () => this._openGraph([Object.assign({}, item, {
@@ -2562,7 +3254,8 @@ class NsPanelButtonCard extends NsInfoCard {
   static get defaultOptions() {
     return {
       buttons: [], columns: 2, haptics: true, confirm: false,
-      confirm_text: 'Tap again', feedback_ms: 1200, more_info: true, show_name: true,
+      // null: "Tap again" in the user's language
+      confirm_text: null, feedback_ms: 1200, more_info: true, show_name: true,
       icon_scale: 1, colors: null, long_press: null, long_press_ms: 500,
     };
   }
@@ -2665,7 +3358,7 @@ class NsPanelButtonCard extends NsInfoCard {
 
   _label(item) {
     const s = item.entity ? this._state(item.entity) : null;
-    return item.name || friendly(s, item.entity) || 'Run';
+    return item.name || friendly(s, item.entity) || this._t('run');
   }
 
   _icon(item) {
@@ -2687,7 +3380,8 @@ class NsPanelButtonCard extends NsInfoCard {
     if (wants && !b.armed) {
       b.armed = true;
       b.el.classList.add('ask');
-      b.label.textContent = b.item.confirm_text || this._config.confirm_text;
+      b.label.textContent = b.item.confirm_text ||
+        (this._config.confirm_text == null ? this._t('tapAgain') : this._config.confirm_text);
       this._later(() => {
         b.armed = false;
         b.el.classList.remove('ask');
@@ -2700,13 +3394,18 @@ class NsPanelButtonCard extends NsInfoCard {
 
     this._fire(b.item);
 
-    // The acknowledgement. Nothing in the state will confirm this for us.
-    b.fired = true;
-    b.el.classList.add('hot');
-    this._later(() => {
-      b.fired = false;
-      this._scheduleRender();
-    }, this._config.feedback_ms);
+    // The acknowledgement. Nothing in the state will confirm this for us, so
+    // it is on unless asked otherwise: 0 is no tick at all, for a switch that
+    // answers with its own state. Per button, then the card.
+    const ms = Number(b.item.feedback_ms ?? this._config.feedback_ms);
+    if (ms > 0) {
+      b.fired = true;
+      b.el.classList.add('hot');
+      this._later(() => {
+        b.fired = false;
+        this._scheduleRender();
+      }, ms);
+    }
     this._scheduleRender();
   }
 
@@ -2731,7 +3430,7 @@ class NsPanelButtonCard extends NsInfoCard {
       if (scale && scale !== 1) el.style.setProperty('--ns-icon-scale', String(scale));
       // a colour of its own: the lit state uses it instead of the card's accent
       if (item.color) {
-        el.style.setProperty('--ns-accent', String(item.color));
+        el.style.setProperty('--ns-accent', cssColor(item.color));
         el.style.setProperty('--ns-accent-dim', tintStops(item.color).weak);
       }
       el.innerHTML = '<ha-icon></ha-icon><div class="bl"></div>';
@@ -2894,7 +3593,8 @@ class NsPanelSwitchCard extends NsInfoCard {
   static get defaultOptions() {
     return {
       switches: [], columns: 2, haptics: true, echo_ms: 1500,
-      on_text: 'On', off_text: 'Off', more_info: true, show_name: true, show_state: true,
+      // null: On / Off in the user's language
+      on_text: null, off_text: null, more_info: true, show_name: true, show_state: true,
     };
   }
 
@@ -2924,7 +3624,7 @@ class NsPanelSwitchCard extends NsInfoCard {
     const cfg = this._config;
     const list = Array.isArray(cfg.switches) && cfg.switches.length
       ? cfg.switches
-      : (cfg.entity ? [{ entity: cfg.entity, name: cfg.title || cfg.name, icon: cfg.icon }] : []);
+      : (cfg.entity ? [{ entity: cfg.entity, name: cfg.title || cfg.name, icon: cfg.icon, detail_entity: cfg.detail_entity }] : []);
     return list
       .map((it) => (typeof it === 'string' ? { entity: it } : it))
       .filter((it) => it && it.entity)
@@ -2934,6 +3634,8 @@ class NsPanelSwitchCard extends NsInfoCard {
   _entityIds() { return this._items.map((i) => i.entity); }
 
   _teardown() {
+    (this._gestureCleanups || []).forEach((cancel) => cancel());
+    this._gestureCleanups = [];
     (this._timers || []).forEach((t) => clearTimeout(t));
     this._timers = [];
   }
@@ -2963,7 +3665,15 @@ class NsPanelSwitchCard extends NsInfoCard {
 
   /* turn_on / turn_off rather than toggle: with the echo, the tap says what it
      wants, and two quick taps cannot race the round-trip into the wrong state. */
+  /* Missing or unavailable, the same test _render draws the tile with. Not
+     isBroken(): an assumed-state switch sits at `unknown` and still works. */
+  _dead(item) {
+    const s = this._state(item.entity);
+    return !s || s.state === 'unavailable';
+  }
+
   _press(b) {
+    if (this._dead(b.item)) return;
     if (this._config.haptics) haptic(this, 'light');
     const on = !this._isOn(b);
     b.local = on;
@@ -2974,6 +3684,69 @@ class NsPanelSwitchCard extends NsInfoCard {
     }
     this._scheduleRender();
     this._later(() => this._scheduleRender(), this._config.echo_ms + 20);
+  }
+
+  _details(b) {
+    if (!this._config.more_info) return;
+    const item = b.item;
+    const target = typeof item.detail_entity === 'string' && item.detail_entity.trim()
+      ? item.detail_entity.trim() : item.entity;
+    moreInfo(this, target);
+  }
+
+  _bindSwitchPress(b) {
+    const el = b.el;
+    const swap = typeof b.item.swap_press_actions === 'boolean'
+      ? b.item.swap_press_actions : this._config.swap_press_actions === true;
+    const short = () => swap ? this._details(b) : this._press(b);
+    const long = () => swap ? this._press(b) : this._details(b);
+    let pointer = null, timer = null, suppressClick = false;
+    const clearTimer = () => { clearTimeout(timer); timer = null; };
+    const cancel = () => { clearTimer(); pointer = null; suppressClick = true; };
+    this._gestureCleanups = this._gestureCleanups || [];
+    this._gestureCleanups.push(cancel);
+    el.addEventListener('pointerdown', (e) => {
+      if (pointer || e.isPrimary === false) { cancel(); return; }
+      // A right-click has no click to suppress; the contextmenu after it must
+      // not be mistaken for the tail of an earlier tap.
+      if (e.button !== 0) { suppressClick = false; return; }
+      if (this._dead(b.item)) return;
+      suppressClick = false;
+      pointer = {id:e.pointerId, x:e.clientX, y:e.clientY, consumed:false};
+      try { el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic event */ }
+      timer = setTimeout(() => {
+        timer = null;
+        if (!pointer || pointer.consumed) return;
+        pointer.consumed = true;
+        suppressClick = true;
+        long();
+      }, 500);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!pointer || pointer.id !== e.pointerId) return;
+      if (Math.hypot(e.clientX-pointer.x, e.clientY-pointer.y) >= 8) {
+        pointer.consumed = true; suppressClick = true; clearTimer();
+      }
+    });
+    el.addEventListener('pointerup', (e) => {
+      if (!pointer || pointer.id !== e.pointerId) return;
+      const consumed = pointer.consumed;
+      cancel();
+      if (!consumed) short();
+    });
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('lostpointercapture', cancel);
+    el.addEventListener('click', (e) => {
+      // Keyboard/assistive clicks have no pointer sequence (detail=0).
+      if (e.detail !== 0 && suppressClick) { e.preventDefault(); return; }
+      short();
+    });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (pointer || suppressClick) return;
+      suppressClick = true;
+      long();
+    });
   }
 
   _build() {
@@ -3005,11 +3778,7 @@ class NsPanelSwitchCard extends NsInfoCard {
         local: null,
         localUntil: 0,
       };
-      el.addEventListener('click', () => this._press(b));
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (this._config.more_info) moreInfo(this, item.entity);
-      });
+      this._bindSwitchPress(b);
       pad.appendChild(el);
       return b;
     });
@@ -3025,8 +3794,9 @@ class NsPanelSwitchCard extends NsInfoCard {
       if (broken) b.el.setAttribute('disabled', ''); else b.el.removeAttribute('disabled');
       b.icon.setAttribute('icon', broken ? 'mdi:alert-circle-outline' : this._icon(b, on));
       b.label.textContent = b.item.name || friendly(s, b.item.entity);
-      b.state.textContent = broken ? 'Unavailable'
-        : (on ? this._config.on_text : this._config.off_text);
+      const own = on ? this._config.on_text : this._config.off_text;
+      b.state.textContent = broken ? this._t('unavailable')
+        : (own == null ? this._t(on ? 'on' : 'off') : own);
     });
   }
 }
@@ -3039,26 +3809,26 @@ class NsPanelSwitchCard extends NsInfoCard {
  * the card itself tinted when it has gone off.
  * ================================================================== */
 
-/* key, label, service, supported_features bit, icon */
+/* key, label (an I18N key), service, supported_features bit, icon */
 const ALARM_MODES = [
-  ['home', 'Home', 'alarm_arm_home', 1, 'mdi:shield-home'],
-  ['away', 'Away', 'alarm_arm_away', 2, 'mdi:shield-lock'],
-  ['night', 'Night', 'alarm_arm_night', 4, 'mdi:shield-moon'],
-  ['custom_bypass', 'Bypass', 'alarm_arm_custom_bypass', 16, 'mdi:shield-half-full'],
-  ['vacation', 'Vacation', 'alarm_arm_vacation', 32, 'mdi:shield-airplane'],
+  ['home', 'mode.home', 'alarm_arm_home', 1, 'mdi:shield-home'],
+  ['away', 'mode.away', 'alarm_arm_away', 2, 'mdi:shield-lock'],
+  ['night', 'mode.night', 'alarm_arm_night', 4, 'mdi:shield-moon'],
+  ['custom_bypass', 'mode.custom_bypass', 'alarm_arm_custom_bypass', 16, 'mdi:shield-half-full'],
+  ['vacation', 'mode.vacation', 'alarm_arm_vacation', 32, 'mdi:shield-airplane'],
 ];
 
-/* label, colour (null = the card's accent), icon */
+/* label (an I18N key), colour (null = the card's accent), icon */
 const ALARM_LOOK = {
-  disarmed: ['Disarmed', null, 'mdi:shield-off-outline'],
-  armed_home: ['Armed home', '#f87171', 'mdi:shield-home'],
-  armed_away: ['Armed away', '#f87171', 'mdi:shield-lock'],
-  armed_night: ['Armed night', '#f87171', 'mdi:shield-moon'],
-  armed_vacation: ['Armed vacation', '#f87171', 'mdi:shield-airplane'],
-  armed_custom_bypass: ['Armed (bypass)', '#f87171', 'mdi:shield-half-full'],
-  arming: ['Arming\u2026', '#ffb74a', 'mdi:shield-sync'],
-  pending: ['Pending\u2026', '#ffb74a', 'mdi:shield-alert'],
-  triggered: ['TRIGGERED', '#f87171', 'mdi:bell-ring'],
+  disarmed: ['disarmed', null, 'mdi:shield-off-outline'],
+  armed_home: ['armedHome', '#f87171', 'mdi:shield-home'],
+  armed_away: ['armedAway', '#f87171', 'mdi:shield-lock'],
+  armed_night: ['armedNight', '#f87171', 'mdi:shield-moon'],
+  armed_vacation: ['armedVacation', '#f87171', 'mdi:shield-airplane'],
+  armed_custom_bypass: ['armedBypass', '#f87171', 'mdi:shield-half-full'],
+  arming: ['arming', '#ffb74a', 'mdi:shield-sync'],
+  pending: ['pending', '#ffb74a', 'mdi:shield-alert'],
+  triggered: ['triggered', '#f87171', 'mdi:bell-ring'],
 };
 
 const ALARM_CSS = `
@@ -3152,6 +3922,7 @@ class NsPanelAlarmCard extends NsInfoCard {
     const a = (this._stateObj && this._stateObj.attributes) || {};
     keypad().open({
       title: label,
+      lang: this._lang,
       accent: this._accent(),
       text: a.code_format === 'text',
       onSubmit: (code) => this._send(service, code),
@@ -3168,7 +3939,8 @@ class NsPanelAlarmCard extends NsInfoCard {
     if (!this._hass) return Promise.resolve(false);
     const data = { entity_id: this._config.entity };
     if (code !== null && code !== undefined) data.code = code;
-    this._pendingLabel = service === 'alarm_disarm' ? 'Disarming…' : 'Arming…';
+    // a key, not the words, so a language change in between still reads right
+    this._pendingLabel = service === 'alarm_disarm' ? 'disarming' : 'arming';
     this._scheduleRender();
     this._later(() => { this._pendingLabel = null; this._scheduleRender(); },
       2 * (this._config.echo_ms || 1500));
@@ -3207,16 +3979,18 @@ class NsPanelAlarmCard extends NsInfoCard {
   /* The button row is rebuilt only when what it should hold changes -
      disarmed vs not, and which modes - so a state tick never touches it. */
   _buttons(disarmed, modes, broken) {
-    const key = broken ? 'none' : (disarmed ? 'arm:' + modes.map((m) => m[0]).join(',') : 'disarm');
+    // the language is part of what the row holds: its buttons carry words
+    const key = (broken ? 'none'
+      : (disarmed ? 'arm:' + modes.map((m) => m[0]).join(',') : 'disarm')) + '|' + this._lang;
     if (key === this._rowKey) return;
     this._rowKey = key;
     this._row.innerHTML = '';
     if (broken) { this._row.removeAttribute('data-n'); return; }
     const items = disarmed
-      ? modes.map((m) => ({ icon: m[4], label: m[1], service: m[2], arming: true,
-        title: 'Arm ' + m[1].toLowerCase() }))
-      : [{ icon: 'mdi:shield-off-outline', label: 'Disarm', service: 'alarm_disarm',
-        arming: false, title: 'Disarm' }];
+      ? modes.map((m) => ({ icon: m[4], label: this._t(m[1]), service: m[2], arming: true,
+        title: this._t('armIn', this._t(m[1])) }))
+      : [{ icon: 'mdi:shield-off-outline', label: this._t('disarm'), service: 'alarm_disarm',
+        arming: false, title: this._t('disarm') }];
     this._row.setAttribute('data-n', String(items.length));
     items.forEach((it) => {
       const b = document.createElement('button');
@@ -3231,7 +4005,7 @@ class NsPanelAlarmCard extends NsInfoCard {
     if (!this._card) return;
     const s = this._stateObj;
     const broken = !s || s.state === 'unavailable' || s.state === 'unknown';
-    const look = (!broken && ALARM_LOOK[s.state]) || ['Unavailable', '#98a1b0', 'mdi:alert-circle-outline'];
+    const look = (!broken && ALARM_LOOK[s.state]) || ['unavailable', '#98a1b0', 'mdi:alert-circle-outline'];
     const color = look[1] || this._accent();
     if (s && s.state !== this._lastState) { this._lastState = s.state; this._pendingLabel = null; }
 
@@ -3240,9 +4014,9 @@ class NsPanelAlarmCard extends NsInfoCard {
     this._card.classList.toggle('broken', broken);
     // `icon` is the resting (disarmed) icon; the armed and alarm states keep their own
     this._icon.setAttribute('icon', (!broken && s.state === 'disarmed' && this._config.icon) || look[2]);
-    this._st.textContent = this._pendingLabel || look[0];
+    this._st.textContent = this._t(this._pendingLabel || look[0]);
     const by = s && s.attributes && s.attributes.changed_by;
-    this._sub.textContent = this._title() + (by ? ' \u00b7 by ' + by : '');
+    this._sub.textContent = this._title() + (by ? ' \u00b7 ' + this._t('changedBy', by) : '');
     this._buttons(!broken && s.state === 'disarmed', this._modes(), broken);
   }
 }
@@ -3338,12 +4112,16 @@ class NsKeypad extends HTMLElement {
     this._ok.addEventListener('click', () => this._submit());
   }
 
-  /* opts: {title, hint, accent, text, onSubmit(code) -> Promise<bool>} */
+  /* opts: {title, hint, lang, accent, text, onSubmit(code) -> Promise<bool>} */
   open(opts) {
-    this._opts = Object.assign({ hint: 'Enter the code', accent: '#8ddba4', text: false }, opts);
-    this.style.setProperty('--ns-accent', this._opts.accent);
+    // a singleton, like the sheet: the card opening it says the language
+    const lang = (opts && opts.lang) || 'en';
+    this._opts = Object.assign({ hint: tr(lang, 'enterCode'), accent: '#8ddba4', text: false },
+      opts, { lang });
+    this.style.setProperty('--ns-accent', cssColor(this._opts.accent));
+    this.shadowRoot.querySelector('.x').setAttribute('aria-label', tr(lang, 'close'));
     this._title.textContent = this._opts.title || '';
-    this._ok.textContent = this._opts.title || 'OK';
+    this._ok.textContent = this._opts.title || tr(lang, 'ok');
     this._wrap.classList.toggle('text', !!this._opts.text);
     this._code = '';
     this._input.value = '';
@@ -3371,7 +4149,7 @@ class NsKeypad extends HTMLElement {
   get _entered() { return this._opts && this._opts.text ? this._input.value : this._code; }
 
   _setHint(wrong) {
-    this._hint.textContent = wrong ? 'Wrong code' : this._opts.hint;
+    this._hint.textContent = wrong ? tr(this._opts.lang, 'wrongCode') : this._opts.hint;
     this._hint.classList.toggle('wrong', wrong);
     this._dots.classList.toggle('wrong', wrong);
   }
@@ -3405,7 +4183,7 @@ class NsKeypad extends HTMLElement {
     this._draw();
     Promise.resolve(this._opts.onSubmit(code)).then((ok) => {
       this._busy = false;
-      this._ok.textContent = this._opts.title || 'OK';
+      this._ok.textContent = this._opts.title || tr(this._opts.lang, 'ok');
       if (ok) { this.close(); return; }
       this._code = '';
       this._input.value = '';
@@ -3448,7 +4226,8 @@ class NsPanelStatusCard extends NsInfoCard {
   static get requiresEntity() { return false; }
   static get accent() { return '#f0a03c'; }
   static get defaultOptions() {
-    return { entities: [], only_problems: false, columns: 2, all_clear: 'All clear' };
+    // all_clear null: "All clear" in the user's language
+    return { entities: [], only_problems: false, columns: 2, all_clear: null };
   }
 
   /* 1, 2 or 3 across. More than 3 on a Pro 86's 480px page is a list of things
@@ -3490,21 +4269,24 @@ class NsPanelStatusCard extends NsInfoCard {
   }
 
   _stateLabel(item, s) {
-    if (!s) return 'Missing';
-    if (s.state === 'unavailable') return 'Unavailable';
-    if (s.state === 'unknown') return 'Unknown';
+    const t = (key) => this._t(key);
+    if (!s) return t('missing');
+    if (s.state === 'unavailable') return t('unavailable');
+    if (s.state === 'unknown') return t('unknown');
     if (item.entity.split('.')[0] === 'binary_sensor') {
       const c = deviceClass(s);
       const on = s.state === 'on';
       if (c === 'door' || c === 'window' || c === 'garage_door' || c === 'opening') {
-        return on ? 'Open' : 'Closed';
+        return t(on ? 'open' : 'closed');
       }
-      if (c === 'motion' || c === 'occupancy') return on ? 'Detected' : 'Clear';
-      if (c === 'moisture') return on ? 'Wet' : 'Dry';
-      if (c === 'problem') return on ? 'Problem' : 'OK';
-      return on ? 'On' : 'Off';
+      if (c === 'motion' || c === 'occupancy') return t(on ? 'detected' : 'clear');
+      if (c === 'moisture') return t(on ? 'wet' : 'dry');
+      if (c === 'problem') return t(on ? 'problem' : 'ok');
+      return t(on ? 'on' : 'off');
     }
-    return s.state.charAt(0).toUpperCase() + s.state.slice(1).replace(/_/g, ' ');
+    // HA's common ids in words; anything else de-slugged, as it always was
+    return stateWord(this._lang, s.state) ||
+      s.state.charAt(0).toUpperCase() + s.state.slice(1).replace(/_/g, ' ');
   }
 
   _build() {
@@ -3526,13 +4308,22 @@ class NsPanelStatusCard extends NsInfoCard {
     this._grid.style.setProperty('--ns-cols', String(this._columns));
     this._grid.setAttribute('data-cols', String(this._columns));
     this._clear = this.shadowRoot.querySelector('.clear');
-    this._clear.querySelector('div').textContent = this._config.all_clear;
+    this._clearText = this._clear.querySelector('div');
 
     // Every tile is built once and hidden when not shown. Rebuilding the grid
     // on each state change would be the one expensive thing this card could do.
     this._tiles = this._items.map((item) => {
       const el = document.createElement('button');
       el.className = 'tile';
+      // Colours of its own, to tell a leak from a window left open. They only
+      // show while the tile is a problem: a normal tile stays quiet.
+      if (item.color) {
+        const own = cssColor(item.color);
+        el.style.setProperty('--ns-accent', own);
+        el.style.setProperty('--ns-accent-dim', tintStops(own).weak);
+        el.classList.add('own');
+      }
+      if (item.background) el.style.setProperty('--ns-accent-dim', cssColor(item.background));
       el.innerHTML = '<ha-icon></ha-icon><div class="tt">' +
         '<div class="tn"></div><div class="ts"></div></div>';
       el.addEventListener('click', () => {
@@ -3566,6 +4357,8 @@ class NsPanelStatusCard extends NsInfoCard {
       t.sub.textContent = this._stateLabel(t.item, s);
     });
     const showClear = this._config.only_problems && problems === 0;
+    const allClear = this._config.all_clear;
+    setText(this._clearText, allClear == null ? this._t('allClear') : String(allClear));
     this._clear.hidden = !showClear;
     this._grid.hidden = showClear;
   }
@@ -3590,14 +4383,15 @@ const HVAC_ICONS = {
   fan_only: 'mdi:fan',
 };
 
+/* The modes the sheet offers, each as its I18N key. */
 const HVAC_LABELS = {
-  off: 'Off',
-  heat: 'Heat',
-  cool: 'Cool',
-  heat_cool: 'Auto',
-  auto: 'Auto',
-  dry: 'Dry',
-  fan_only: 'Fan',
+  off: 'off',
+  heat: 'hvac.heat',
+  cool: 'hvac.cool',
+  heat_cool: 'hvac.heat_cool',
+  auto: 'hvac.auto',
+  dry: 'hvac.dry',
+  fan_only: 'hvac.fan_only',
 };
 
 class NsPanelClimateCard extends NsBaseCard {
@@ -3614,9 +4408,9 @@ class NsPanelClimateCard extends NsBaseCard {
   }
   static get defaultPresets() {
     return [
-      { name: 'Eco', temperature: 17 },
-      { name: 'Day', temperature: 20.5 },
-      { name: 'Warm', temperature: 22 },
+      { name: 'Eco', i18n: 'climateEco', temperature: 17 },
+      { name: 'Day', i18n: 'climateDay', temperature: 20.5 },
+      { name: 'Warm', i18n: 'climateWarm', temperature: 22 },
     ];
   }
 
@@ -3708,7 +4502,7 @@ class NsPanelClimateCard extends NsBaseCard {
       cfg.presets.slice(0, 4).forEach((p) => {
         const b = document.createElement('button');
         b.className = 'chip';
-        b.textContent = p.name;
+        b.textContent = this._presetLabel(p, '');
         b.addEventListener('click', (e) => { e.stopPropagation(); this._applyPreset(p); });
         this._elPresets.appendChild(b);
       });
@@ -3744,7 +4538,7 @@ class NsPanelClimateCard extends NsBaseCard {
   _sheetOpts() {
     const s = this._stateObj;
     const acts = this._hvacModes().map((m) => ({
-      label: HVAC_LABELS[m],
+      label: this._t(HVAC_LABELS[m]),
       icon: HVAC_ICONS[m],
       primary: s && s.state === m,
       run: () => this._call('climate', 'set_hvac_mode', { hvac_mode: m }),
@@ -3755,7 +4549,9 @@ class NsPanelClimateCard extends NsBaseCard {
       state: this._stateText(s),
       value: this._displayValue(),
       accent: this._accent(),
+      lang: this._lang,
       step: (this._config.step / (this._range().max - this._range().min)) * 100,
+      format: (v) => `${fmt(this._degrees(v), 1)}°`,
       actions: acts,
       onInput: (v) => {
         this._local = v;
@@ -3770,10 +4566,12 @@ class NsPanelClimateCard extends NsBaseCard {
     if (!s) return '';
     const a = s.attributes || {};
     const now = typeof a.current_temperature === 'number'
-      ? `Now ${fmt(a.current_temperature, 1)}°` : '';
-    const action = a.hvac_action
-      ? a.hvac_action.charAt(0).toUpperCase() + a.hvac_action.slice(1)
-      : (HVAC_LABELS[s.state] || s.state);
+      ? this._t('climateNow', fmt(a.current_temperature, 1)) : '';
+    const act = a.hvac_action;
+    const action = act
+      ? (I18N.en['action.' + act] ? this._t('action.' + act)
+        : stateWord(this._lang, act) || act.charAt(0).toUpperCase() + act.slice(1))
+      : (HVAC_LABELS[s.state] ? this._t(HVAC_LABELS[s.state]) : s.state);
     return now ? `${now} · ${action}` : action;
   }
 
@@ -3797,18 +4595,22 @@ class NsPanelClimateCard extends NsBaseCard {
       HVAC_ICONS[s ? s.state : 'off'] || 'mdi:thermostat');
     this._elName.textContent = this._title();
 
-    const stamp = `${target}|${off}|${broken}`;
+    const stamp = `${target}|${off}|${broken}|${this._lang}`;
     if (this._shown !== stamp) {
       this._shown = stamp;
       // show_value: false leaves the target out of the corner - and puts it in
       // the state line, the one place it would otherwise be missing from
       const hide = cfg.show_value === false;
       this._elValue.innerHTML = broken || off || hide ? '' : `${fmt(target, 1)}<small>&deg;</small>`;
-      const set = hide && !off && target !== null ? ` · set ${fmt(target, 1)}°` : '';
+      const set = hide && !off && target !== null ? ` · ${fmt(target, 1)}°` : '';
       const st = this._stateText(s);
-      this._elSub.textContent = broken ? 'Unavailable'
-        : (set && st.indexOf('Now ') === 0 ? st.replace(' · ', set + ' · ') : st + set);
+      const cut = st.indexOf(' · ');
+      this._elSub.textContent = broken ? this._t('unavailable')
+        : (set && cut > 0 ? st.slice(0, cut) + set + st.slice(cut) : st + set);
     }
+    setText(this._elBadge, this._t('offline'));
+    this._labelChips(() => '');
+    this._refreshSheet();
   }
 }
 
@@ -3882,7 +4684,7 @@ class NsPanelMediaCard extends NsBaseCard {
   static get accent() { return '#a78bfa'; }
   static get defaultOptions() {
     return {
-      show_art: true, show_transport: true, more_info: false,
+      show_art: true, show_transport: true, more_info: false, tap: null,
       fill_direction: 'vertical', fill_style: 'tint',
       show_icon: true, text_background: true, text_color: null, show_value: true,
       show_state: true, volume_zoom: 0, volume_zoom_below: 25,
@@ -3947,11 +4749,20 @@ class NsPanelMediaCard extends NsBaseCard {
     this._call('media_player', 'volume_set', { volume_level: Math.round(v * 100) / 100 });
   }
 
-  /* Tap: more-info if asked for, else the tap_* action if there is one, else
-     play/pause. tap_service without tap_entity sends exactly tap_data - the
-     card does not add its own player, as a button would not. */
+  /* `tap` says what a tap does; without it `more_info: true` keeps the meaning
+     it always had, and then a tap_entity / tap_service runs that action -
+     tap_service without tap_entity sends exactly tap_data, the card does not
+     add its own player, as a button would not. Else play/pause. `long_press`
+     takes the same words as `tap`. */
+  _runAction(action) {
+    if (action === 'more_info') moreInfo(this, this._config.entity);
+    else if (action === 'play_pause') this._call('media_player', 'media_play_pause');
+    else if (action === 'sheet') this._openSheet();
+  }
+
   _onTap() {
     const cfg = this._config;
+    if (cfg.tap) { this._runAction(cfg.tap); return; }
     if (cfg.more_info) { moreInfo(this, cfg.entity); return; }
     if (cfg.tap_entity || cfg.tap_service) {
       fireAction(this._hass, { entity: cfg.tap_entity, service: cfg.tap_service, data: cfg.tap_data });
@@ -3959,6 +4770,8 @@ class NsPanelMediaCard extends NsBaseCard {
     }
     this._call('media_player', 'media_play_pause');
   }
+
+  _longPress() { this._runAction(this._config.long_press); }
 
   /* A favourite: volume_pct first, then a button-style action (entity /
      service / data), then the older shorthands, which still work - source
@@ -3988,14 +4801,15 @@ class NsPanelMediaCard extends NsBaseCard {
     const s = this._stateObj;
     const a = (s && s.attributes) || {};
     const device = this._title();
-    if (isBroken(s)) return { top: device, sub: 'Unavailable' };
+    if (isBroken(s)) return { top: device, sub: this._t('unavailable') };
     if (this._idle()) {
-      return { top: device, sub: s && s.state === 'off' ? 'Off' : 'Nothing playing' };
+      return { top: device, sub: this._t(s && s.state === 'off' ? 'off' : 'mediaNothing') };
     }
     const top = a.media_title || device;
     const sub = a.media_artist || a.media_series_title || a.media_channel ||
-      a.media_album_name || (a.media_title ? device : (s.state === 'paused' ? 'Paused' : 'Playing'));
-    return { top, sub: s.state === 'paused' ? `Paused · ${sub}` : sub };
+      a.media_album_name ||
+      (a.media_title ? device : this._t(s.state === 'paused' ? 'mediaPaused' : 'mediaPlaying'));
+    return { top, sub: s.state === 'paused' ? this._t('mediaPausedLine', sub) : sub };
   }
 
   _defaultIcon() {
@@ -4117,24 +4931,24 @@ class NsPanelMediaCard extends NsBaseCard {
     const s = this._stateObj;
     const acts = [];
     if (this._supports(MP_PREV)) {
-      acts.push({ label: 'Previous', icon: 'mdi:skip-previous',
+      acts.push({ label: this._t('mediaPrevious'), icon: 'mdi:skip-previous',
         run: () => this._call('media_player', 'media_previous_track') });
     }
     acts.push({
-      label: this._playing() ? 'Pause' : 'Play',
+      label: this._t(this._playing() ? 'mediaPause' : 'mediaPlay'),
       icon: this._playing() ? 'mdi:pause' : 'mdi:play',
       primary: true,
       run: () => this._call('media_player', 'media_play_pause'),
     });
     if (this._supports(MP_NEXT)) {
-      acts.push({ label: 'Next', icon: 'mdi:skip-next',
+      acts.push({ label: this._t('mediaNext'), icon: 'mdi:skip-next',
         run: () => this._call('media_player', 'media_next_track') });
     }
     if (this._supports(MP_STOP)) {
-      acts.push({ label: 'Stop', icon: 'mdi:stop',
+      acts.push({ label: this._t('mediaStop'), icon: 'mdi:stop',
         run: () => this._call('media_player', 'media_stop') });
     } else if (this._supports(MP_TURN_OFF)) {
-      acts.push({ label: 'Off', icon: 'mdi:power',
+      acts.push({ label: this._t('off'), icon: 'mdi:power',
         run: () => this._call('media_player', 'turn_off') });
     }
 
@@ -4155,6 +4969,7 @@ class NsPanelMediaCard extends NsBaseCard {
         ? () => this._call('media_player', 'volume_mute', { is_volume_muted: !this._muted() })
         : null,
       accent: this._accent(),
+      lang: this._lang,
       step: this._config.step,
       actions: acts.slice(0, 4),
       onInput: (v) => {
@@ -4211,6 +5026,7 @@ class NsPanelMediaCard extends NsBaseCard {
       this._elName.textContent = lines.top;
       this._elSub.textContent = lines.sub;
     }
+    setText(this._elBadge, this._t('offline'));
 
     if (this._buttons) {
       const playing = this._playing();
@@ -4223,6 +5039,7 @@ class NsPanelMediaCard extends NsBaseCard {
         }
       });
     }
+    this._refreshSheet();
   }
 }
 
@@ -4254,24 +5071,53 @@ const WEATHER_ICONS = {
   exceptional: 'mdi:alert-circle-outline',
 };
 
-/* The HA condition slugs that do not survive a naive de-slugging. */
-const CONDITION_LABELS = {
-  partlycloudy: 'Partly cloudy',
-  'clear-night': 'Clear',
-  'lightning-rainy': 'Thunder, rain',
-  'snowy-rainy': 'Sleet',
-  'windy-variant': 'Windy',
-  pouring: 'Heavy rain',
-  exceptional: 'Severe',
-};
+/* A condition in words: HA's own slugs are all in I18N as `cond.<slug>`;
+   one HA has not invented yet is de-slugged, the way it always was. */
+function conditionLabel(lang, slug) {
+  const v = (I18N[lang] || I18N.en)['cond.' + slug];
+  return v !== undefined ? v : slug.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/* The rain in one forecast entry, as short as a tile allows: "80% · 1.2mm",
+   "3% · 0mm", "40%". Null when the provider sends neither. `wet` is worth
+   noticing: a real chance, or any amount at all. The app has the same
+   function (lib/util/weather.dart); keep them saying the same thing. */
+function rainOf(f, unit) {
+  const prob = typeof f.precipitation_probability === 'number' ? f.precipitation_probability : null;
+  const amount = typeof f.precipitation === 'number' ? f.precipitation : null;
+  if (prob === null && amount === null) return null;
+  const parts = [];
+  if (prob !== null) parts.push(`${Math.round(prob)}%`);
+  // the amount whenever it is known, dry hours too: the chance alone cannot
+  // tell a drizzle from a downpour. No space before the unit: five tiles
+  // across leave ~73 px, and "100% · 12 mm" needs 77.
+  if (amount !== null) parts.push(amount > 0 ? `${fmt(amount, amount < 10 ? 1 : 0)}${unit}` : `0${unit}`);
+  return { text: parts.join(' \u00b7 '), wet: (prob || 0) >= 30 || (amount || 0) > 0 };
+}
+
+/* When a forecast slot is over. HA sends a forecast when the provider updates
+   it - hourly at best for most, and nothing while the house is quiet - so a
+   list taken at 06:00 still opened at 06:00 by lunchtime (#17). An hour is
+   over when the next one starts, a day at midnight, a twice-daily slot after
+   twelve hours. A slot with no datetime never is: nothing to judge it by. */
+const FORECAST_SPAN = { hourly: 3600000, twice_daily: 43200000 };
+
+function forecastEnd(f, type) {
+  const t = f && f.datetime ? Date.parse(f.datetime) : NaN;
+  if (isNaN(t)) return Infinity;
+  if (FORECAST_SPAN[type]) return t + FORECAST_SPAN[type];
+  // the next midnight; the extra hour carries it over a 25-hour DST day
+  return startOfDay(startOfDay(t) + DAY_MS + 3600000);
+}
 
 class NsPanelWeatherCard extends NsInfoCard {
   static get cardType() { return 'nspanel-weather-card'; }
   static get accent() { return '#7cc4ff'; }
   static get defaultOptions() {
-    return { show_forecast: true, forecast_type: 'daily', forecast_count: 4 };
+    return {
+      show_current: true, show_forecast: true, forecast_type: 'daily', forecast_count: 4,
+      show_precipitation: false,
+    };
   }
 
   static getStubConfig(hass) {
@@ -4283,6 +5129,8 @@ class NsPanelWeatherCard extends NsInfoCard {
 
   _teardown() {
     if (this._unsub) { this._unsub(); this._unsub = null; }
+    if (this._fcTimer) { clearTimeout(this._fcTimer); this._fcTimer = null; }
+    this._fcDue = null;
     this._wantSub = false;
     this._forecast = null;
   }
@@ -4327,7 +5175,26 @@ class NsPanelWeatherCard extends NsInfoCard {
     const s = this._stateObj;
     const list = this._forecast ||
       (s && s.attributes && s.attributes.forecast) || [];
-    return list.slice(0, clamp(this._config.forecast_count || 4, 1, 5));
+    const type = this._config.forecast_type;
+    const now = Date.now();
+    const left = list.filter((f) => forecastEnd(f, type) > now)
+      .slice(0, clamp(this._config.forecast_count || 4, 1, 5));
+    this._armForecast(left.length ? forecastEnd(left[0], type) : Infinity);
+    return left;
+  }
+
+  /* One timer, to the moment the first slot shown is over, so the strip moves
+     on by itself; it is armed again by the render that timer causes. */
+  _armForecast(due) {
+    if (due === this._fcDue) return;
+    if (this._fcTimer) { clearTimeout(this._fcTimer); this._fcTimer = null; }
+    this._fcDue = due;
+    if (!isFinite(due) || !this.isConnected) return;
+    this._fcTimer = setTimeout(() => {
+      this._fcTimer = null;
+      this._fcDue = null;
+      this._scheduleRender();
+    }, Math.min(Math.max(due - Date.now(), 0) + 1000, 2147483647));
   }
 
   _build() {
@@ -4356,6 +5223,9 @@ class NsPanelWeatherCard extends NsInfoCard {
     this._elSub = this.shadowRoot.querySelector('.sub');
     this._elBadge = this.shadowRoot.querySelector('.badge');
     this._elFc = this.shadowRoot.querySelector('.fc');
+    // no current conditions: the title and the strip, nothing from the
+    // provider to contradict a sensor of your own (#19)
+    this._card.classList.toggle('fconly', !this._config.show_current);
     this._bindMoreInfo(this._card);
   }
 
@@ -4378,28 +5248,29 @@ class NsPanelWeatherCard extends NsInfoCard {
     this._elValue.innerHTML = temp === null ? '—' : `${fmt(temp, 0)}<small>${unit}</small>`;
 
     const bits = [];
-    if (s && s.state) {
-      bits.push(CONDITION_LABELS[s.state] ||
-        s.state.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()));
-    }
+    if (s && s.state) bits.push(conditionLabel(this._lang, s.state));
     if (typeof a.humidity === 'number') bits.push(`${fmt(a.humidity, 0)}%`);
     if (typeof a.wind_speed === 'number') {
       bits.push(`${fmt(a.wind_speed, 0)} ${a.wind_speed_unit || ''}`.trim());
     }
-    this._elSub.textContent = broken ? 'Unavailable' : bits.join(' · ');
+    this._elSub.textContent = broken ? this._t('unavailable') : bits.join(' · ');
+    setText(this._elBadge, this._t('offline'));
 
-    this._renderForecast(unit);
+    this._renderForecast(unit, a.precipitation_unit || 'mm');
   }
 
   /* The forecast rebuilds only when the data actually changes - it arrives on
      its own subscription, not with every hass update, but a repaint per state
      change would still be wasteful. */
-  _renderForecast(unit) {
+  _renderForecast(unit, rainUnit) {
     const list = this._config.show_forecast ? this._forecastList() : [];
-    const stamp = JSON.stringify(list.map((f) => [f.datetime, f.condition,
-      f.temperature, f.templow]));
+    const rainy = !!this._config.show_precipitation;
+    // the day names are words, so the language is part of what was drawn
+    const stamp = this._lang + JSON.stringify(list.map((f) => [f.datetime, f.condition,
+      f.temperature, f.templow, rainy && f.precipitation, rainy && f.precipitation_probability]));
     if (stamp === this._fcShown) return;
     this._fcShown = stamp;
+    const days = this._t('daysShort');
 
     this._elFc.hidden = !list.length;
     this._elFc.innerHTML = '';
@@ -4410,13 +5281,20 @@ class NsPanelWeatherCard extends NsInfoCard {
       const label = when
         ? (this._config.forecast_type === 'hourly'
           ? String(when.getHours()).padStart(2, '0')
-          : DAY_NAMES[when.getDay()])
+          : days[when.getDay()])
         : '';
       const low = typeof f.templow === 'number' ? `<span>${fmt(f.templow, 0)}</span>` : '';
       d.innerHTML =
         `<div class="dd">${label}</div>` +
         `<ha-icon icon="${WEATHER_ICONS[f.condition] || 'mdi:weather-cloudy'}"></ha-icon>` +
         `<div class="dt">${fmt(f.temperature, 0)}${unit === '%' ? '' : ''}${low}</div>`;
+      if (rainy) {
+        const r = rainOf(f, rainUnit);
+        const el = document.createElement('div');
+        el.className = 'dr' + (r && r.wet ? ' wet' : '');
+        el.textContent = r ? r.text : '\u2013';
+        d.appendChild(el);
+      }
       this._elFc.appendChild(d);
     });
   }
@@ -4429,11 +5307,6 @@ class NsPanelWeatherCard extends NsInfoCard {
  * time is doing something useful for free. One timer, aligned to the top of
  * the minute so the digits change when they should, writing textContent.
  * ================================================================== */
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
-  'August', 'September', 'October', 'November', 'December'];
-const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
-  'Friday', 'Saturday'];
 
 class NsPanelClockCard extends NsInfoCard {
   static get cardType() { return 'nspanel-clock-card'; }
@@ -4517,8 +5390,9 @@ class NsPanelClockCard extends NsInfoCard {
 
     this._elDate.hidden = !cfg.show_date;
     if (cfg.show_date) {
-      this._elDate.textContent =
-        `${DAYS_LONG[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`;
+      // "Monday 13 November", "maandag 13 november", "Montag, 13. November"
+      this._elDate.textContent = this._t('longDate', this._t('daysLong')[now.getDay()],
+        now.getDate(), this._t('months')[now.getMonth()]);
     }
 
     const s = cfg.entity ? this._state(cfg.entity) : null;
@@ -5270,6 +6144,399 @@ class NsPanelGraphCard extends NsInfoCard {
 }
 
 /* ================================================================== *
+ * Calendar card - what is coming up
+ *
+ * The bins on Thursday, a birthday on Sunday: things a wall panel should say
+ * without being asked. A calendar entity's state only carries the next event,
+ * so the list comes from Home Assistant's calendar/event/subscribe, which
+ * pushes the whole window and pushes it again when it changes. Cores older
+ * than that command (2026.5) get the REST endpoint inside the HA frontend,
+ * polled slowly; with neither - the kiosk page against an old core - each
+ * calendar still shows the one event its state carries.
+ *
+ * The rows are rebuilt only when what they show changes, which is a few times
+ * a day. The one timer wakes at the next event's end or at midnight, whichever
+ * comes first: an event that is over drops off, and "Tomorrow" becomes
+ * "Today" when it should, without polling anything.
+ * ================================================================== */
+
+const CALENDAR_CSS = `
+.evs {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.ev {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 12px 6px 10px;
+  border-left: 4px solid var(--ev-color, var(--ns-accent));
+  border-radius: 12px;
+  background: var(--ev-bg, rgba(255,255,255,.06));
+  cursor: pointer;
+}
+.ev .ed {
+  flex: none;
+  width: 72px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ns-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ev .eb { min-width: 0; flex: 1 1 auto; }
+.ev .es {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ev-text, var(--ns-text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ev .et {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--ns-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.calempty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ns-muted);
+}
+.calempty ha-icon { --mdc-icon-size: 40px; color: var(--ns-accent); }
+.calempty div { font-size: 17px; font-weight: 600; }
+`;
+
+const DAY_MS = 86400000;
+
+function startOfDay(t) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/* A calendar date in any of the shapes HA sends: "2026-12-10" (all day, which
+   is local midnight - new Date() would read it as UTC midnight and slide it a
+   day west of Greenwich), an ISO date-time, the state attributes'
+   "2026-12-10 08:00:00", or the REST API's {date} / {dateTime}. */
+function parseCalDate(v) {
+  if (v && typeof v === 'object') v = v.dateTime || v.date;
+  if (typeof v !== 'string' || !v) return null;
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m) return { t: new Date(+m[1], +m[2] - 1, +m[3]).getTime(), day: true };
+  m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/.exec(v);
+  if (m) {
+    return { t: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime(), day: false };
+  }
+  const t = Date.parse(v);
+  return isNaN(t) ? null : { t, day: false };
+}
+
+/* One event, whatever it came from; null when it cannot be placed in time. */
+function calEvent(raw, entity) {
+  if (!raw) return null;
+  const a = parseCalDate(raw.start);
+  if (!a) return null;
+  const b = parseCalDate(raw.end);
+  const allDay = raw.all_day === true || a.day;
+  // a missing end is a moment, or a day for an all-day event
+  const end = b ? b.t : a.t + (allDay ? DAY_MS : 0);
+  return { summary: String(raw.summary || raw.message || ''), start: a.t, end, allDay, entity };
+}
+
+class NsPanelCalendarCard extends NsInfoCard {
+  static get cardType() { return 'nspanel-calendar-card'; }
+  static get requiresEntity() { return false; }
+  static get extraCss() { return CALENDAR_CSS; }
+  static get accent() { return '#a78bfa'; }
+  static get defaultOptions() {
+    return { entities: [], days: 7, max_events: 5, hour_24: true, colors: null, height: 260 };
+  }
+
+  static getStubConfig(hass) {
+    const found = hass && hass.states
+      ? Object.keys(hass.states).filter((e) => e.indexOf('calendar.') === 0).slice(0, 2)
+      : [];
+    return { entities: found.length ? found : ['calendar.example'] };
+  }
+
+  constructor() {
+    super();
+    this._events = {};      // entity -> [event], or absent until it has answered
+    this._unsubs = [];
+    this._timers = [];
+    this._gen = 0;          // bumped on every teardown, so a late answer is dropped
+    this._subbed = false;
+    this._tick = null;
+  }
+
+  setConfig(config) {
+    super.setConfig(config);
+    if (!this._items.length) {
+      throw new Error(`${this.constructor.cardType}: "entities" needs at least one calendar`);
+    }
+    this._rules = this._compileRules();
+    this._subscribe();
+  }
+
+  /* Each item is "calendar.x" or {entity, name, color}. */
+  get _items() {
+    const list = Array.isArray(this._config.entities) ? this._config.entities : [];
+    return list
+      .map((it) => (typeof it === 'string' ? { entity: it } : it))
+      .filter((it) => it && it.entity);
+  }
+
+  _entityIds() { return this._items.map((i) => i.entity); }
+
+  get _days() { return clamp(Math.round(this._config.days) || 7, 1, 62); }
+
+  /* colors: [{match, color, background}]. The first whose match finds the
+     title wins - "Bio" before "Rest" reads the way a person would sort it.
+     The match is a case-insensitive regex; one that does not compile is taken
+     as plain text, so "Papier (blau)" still works without escaping. */
+  _compileRules() {
+    const list = Array.isArray(this._config.colors) ? this._config.colors : [];
+    return list.filter((r) => r && r.match != null && r.match !== '').map((r) => {
+      let re;
+      try { re = new RegExp(String(r.match), 'i'); } catch (e) {
+        re = new RegExp(String(r.match).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      }
+      return { re, color: r.color || r.colour || null, background: r.background || null };
+    });
+  }
+
+  _ruleFor(summary) {
+    for (let i = 0; i < this._rules.length; i++) {
+      if (this._rules[i].re.test(summary)) return this._rules[i];
+    }
+    return null;
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._subscribe();
+  }
+
+  _afterHass() { this._subscribe(); }
+
+  _teardown() {
+    this._gen++;
+    this._subbed = false;
+    this._unsubs.forEach((u) => { try { u(); } catch (e) { /* already gone */ } });
+    this._unsubs = [];
+    this._timers.forEach((t) => clearTimeout(t));
+    this._timers = [];
+    if (this._tick) { clearTimeout(this._tick); this._tick = null; }
+  }
+
+  /* The window is today's midnight to `days` later, fixed at subscribe time;
+     the timer re-subscribes when the day turns over. Events already fetched
+     stay on screen until the new answer replaces them, so nothing flickers. */
+  _subscribe() {
+    if (this._subbed || !this.isConnected || !this._config || !this._hass) return;
+    this._subbed = true;
+    const gen = this._gen;
+    const from = startOfDay(Date.now());
+    const to = from + this._days * DAY_MS;
+    this._windowDay = from;
+    const conn = this._hass.connection;
+    this._items.forEach((item) => {
+      const id = item.entity;
+      const take = (list) => {
+        if (gen !== this._gen) return;
+        this._events[id] = (Array.isArray(list) ? list : [])
+          .map((raw) => calEvent(raw, id)).filter(Boolean);
+        this._scheduleRender();
+      };
+      if (conn && conn.subscribeMessage) {
+        conn.subscribeMessage((msg) => take(msg && msg.events), {
+          type: 'calendar/event/subscribe',
+          entity_id: id,
+          start: new Date(from).toISOString(),
+          end: new Date(to).toISOString(),
+        }).then((unsub) => {
+          if (gen !== this._gen) unsub(); else this._unsubs.push(unsub);
+        }).catch(() => this._fetch(id, from, to, gen, take));
+      } else {
+        this._fetch(id, from, to, gen, take);
+      }
+    });
+  }
+
+  /* An older core: the REST endpoint the HA calendar panel itself uses, every
+     fifteen minutes. Without callApi (the kiosk page) there is nothing to ask,
+     and the entity's own next event stands in. */
+  _fetch(id, from, to, gen, take) {
+    if (gen !== this._gen || !this._hass || typeof this._hass.callApi !== 'function') return;
+    const q = `?start=${encodeURIComponent(new Date(from).toISOString())}` +
+      `&end=${encodeURIComponent(new Date(to).toISOString())}`;
+    this._hass.callApi('GET', `calendars/${id}${q}`).then(take).catch(() => {});
+    this._timers.push(setTimeout(() => this._fetch(id, from, to, gen, take), 15 * 60000));
+  }
+
+  /* Until a calendar has answered - or when it never can - its state's own
+     next event: message, start_time, end_time, all_day. */
+  _fromState(id) {
+    const s = this._state(id);
+    const a = s && s.attributes;
+    if (!a || !a.message || !a.start_time) return [];
+    const e = calEvent({ summary: a.message, start: a.start_time, end: a.end_time,
+      all_day: a.all_day }, id);
+    return e ? [e] : [];
+  }
+
+  _time(t) {
+    const d = new Date(t);
+    let h = d.getHours();
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    if (this._config.hour_24) return `${String(h).padStart(2, '0')}:${mm}`;
+    const suffix = h < 12 ? 'am' : 'pm';
+    h = h % 12 || 12;
+    return `${h}:${mm}${suffix}`;
+  }
+
+  _dayLabel(t, today) {
+    const day = startOfDay(Math.max(t, today));
+    if (day === today) return this._t('calToday');
+    if (day === startOfDay(today + DAY_MS + 3600000)) return this._t('calTomorrow');
+    const d = new Date(day);
+    return this._t('shortDate', this._t('daysShort')[d.getDay()], d.getDate(),
+      this._t('months')[d.getMonth()].slice(0, 3));
+  }
+
+  _build() {
+    if (this._built || !this._config) return;
+    this._built = true;
+    this.shadowRoot.innerHTML = `
+      ${this._shell()}
+        <div class="content" style="justify-content:flex-start">
+          <div class="evs"></div>
+          <div class="calempty" hidden>
+            <ha-icon icon="mdi:calendar-check"></ha-icon>
+            <div></div>
+          </div>
+        </div>
+      </div>
+    `;
+    this._card = this.shadowRoot.querySelector('.card');
+    this._list = this.shadowRoot.querySelector('.evs');
+    this._empty = this.shadowRoot.querySelector('.calempty');
+    this._emptyText = this._empty.querySelector('div');
+    this._shown = null;
+  }
+
+  _upcoming(now) {
+    const end = this._windowDay ? this._windowDay + this._days * DAY_MS
+      : startOfDay(now) + this._days * DAY_MS;
+    const all = [];
+    this._items.forEach((item) => {
+      const list = this._events[item.entity] || this._fromState(item.entity);
+      list.forEach((e) => {
+        if (e.end > now && e.start < end) all.push(Object.assign({ item }, e));
+      });
+    });
+    all.sort((x, y) => (x.start - y.start) || x.summary.localeCompare(y.summary));
+    return all.slice(0, clamp(Math.round(this._config.max_events) || 5, 1, 20));
+  }
+
+  _render() {
+    if (!this._list) return;
+    const now = Date.now();
+    const today = startOfDay(now);
+    // a new day moves the window: subscribe again for it
+    if (this._subbed && this._windowDay && today !== this._windowDay) {
+      this._teardown();
+      this._subscribe();
+    }
+    const list = this._upcoming(now);
+    this._arm(list, now, today);
+
+    const stamp = this._lang + today + JSON.stringify(list.map((e) =>
+      [e.entity, e.summary, e.start, e.end, e.allDay, e.start <= now]));
+    if (stamp === this._shown) return;
+    this._shown = stamp;
+
+    setText(this._emptyText, this._t('calNothing'));
+    this._empty.hidden = list.length > 0;
+    this._list.hidden = list.length === 0;
+    this._list.replaceChildren();
+    let lastLabel = null;
+    list.forEach((e) => {
+      const row = document.createElement('div');
+      row.className = 'ev';
+      const rule = this._ruleFor(e.summary);
+      const stripe = (rule && rule.color) || e.item.color;
+      if (stripe) row.style.setProperty('--ev-color', cssColor(stripe));
+      if (rule && rule.color) row.style.setProperty('--ev-text', cssColor(rule.color));
+      if (rule && rule.background) row.style.setProperty('--ev-bg', cssColor(rule.background));
+
+      // the date once per day; the rows under it leave the column empty
+      const label = this._dayLabel(e.start, today);
+      const ed = document.createElement('div');
+      ed.className = 'ed';
+      ed.textContent = label === lastLabel ? '' : label;
+      lastLabel = label;
+
+      const body = document.createElement('div');
+      body.className = 'eb';
+      const title = document.createElement('div');
+      title.className = 'es';
+      title.textContent = e.summary;      // the user's text: never innerHTML
+      const when = document.createElement('div');
+      when.className = 'et';
+      const name = e.item.name ? ` · ${e.item.name}` : '';
+      when.textContent = (e.allDay ? this._t('calAllDay')
+        : (e.start <= now ? this._t('calUntil', this._time(e.end)) : this._time(e.start))) + name;
+      body.append(title, when);
+      row.append(ed, body);
+      row.addEventListener('click', () => this._tap(e.entity));
+      this._list.appendChild(row);
+    });
+
+    // Rows that would be cut in half are hidden instead. One layout read per
+    // change of list, not per frame; skipped while the card has no size yet.
+    const room = this._list.clientHeight;
+    if (room > 0) {
+      Array.prototype.forEach.call(this._list.children, (row) => {
+        row.hidden = row.offsetTop + row.offsetHeight > room;
+      });
+    }
+  }
+
+  /* One timer: the next moment the list would read differently - an event
+     ending, or midnight. Starts only matter once they are past "now", which
+     the end of the previous thing or midnight already covers; a timed event
+     starting turns its time into "until", so that counts as well. */
+  _arm(list, now, today) {
+    if (this._tick) { clearTimeout(this._tick); this._tick = null; }
+    if (!this.isConnected) return;
+    let next = startOfDay(today + DAY_MS + 3600000);
+    list.forEach((e) => {
+      if (e.end > now && e.end < next) next = e.end;
+      if (!e.allDay && e.start > now && e.start < next) next = e.start;
+    });
+    this._tick = setTimeout(() => { this._tick = null; this._scheduleRender(); },
+      Math.max(1000, next - now + 500));
+  }
+}
+
+/* ================================================================== *
  * Probe - what is this panel actually running?
  *
  * Drop it on a dashboard once, read the numbers off the glass, delete it.
@@ -5414,6 +6681,7 @@ const EDITOR_LABELS = {
   entities: 'Entities',
   buttons: 'Buttons',
   switches: 'Switches',
+  detail_entity: 'Long-press detail entity',
   severity: 'Severity colours',
   name: 'Name',
   brightness_pct: 'Brightness (%)',
@@ -5437,6 +6705,7 @@ const EDITOR_LABELS = {
   on_text: 'Text while on',
   off_text: 'Text while off',
   show_name: 'Show names',
+  show_precipitation: 'Show the chance and amount of rain',
   show_state: 'Show the state line',
   interval: 'Seconds between pictures',
   fit: 'Picture fit',
@@ -5453,8 +6722,11 @@ const EDITOR_LABELS = {
   live: 'Update while dragging',
   echo_ms: 'Ignore state echo (ms)',
   drag_travel: 'Drag travel (px, 0 = card height)',
-  swipe_safe: 'Let drags across the fill change page',
-  long_press: 'Long press',
+  swipe_safe: 'Let sideways drags change page',
+  swap_press_actions: 'Swap tap and hold actions',
+  long_press: 'Detail action (hold, or tap when swapped)',
+  tap: 'Tap action',
+  tap_action: 'What a tap does (blank = more-info)',
   long_press_ms: 'Long press (ms)',
   step: 'Step for the +/- buttons',
   haptics: 'Haptics',
@@ -5488,6 +6760,7 @@ const EDITOR_LABELS = {
   only_problems: 'Only show what is wrong',
   columns: 'Columns',
   all_clear: 'All-clear text',
+  show_current: 'Show current weather',
   show_forecast: 'Show forecast',
   forecast_type: 'Forecast',
   forecast_count: 'Forecast entries',
@@ -5501,6 +6774,11 @@ const EDITOR_LABELS = {
   feedback_ms: 'Hold the tick for (ms)',
   modes: 'Arm buttons',
   sounds: 'Sounds on the panel app',
+  background: 'Background (hex)',
+  days: 'Days ahead',
+  max_events: 'Most events shown',
+  colors: 'Colours by title',
+  match: 'Title matches (text or regex)',
 };
 
 /* A list of objects, drawn by HA's object selector: one row per item with
@@ -5723,6 +7001,7 @@ const SENSOR_SCHEMA = INFO_SCHEMA.concat([
     ],
   },
   { name: 'bar', selector: { boolean: {} } },
+  { name: 'tap_action', selector: { ui_action: { default_action: 'more-info' } } },
   {
     name: 'severity', selector: listOf({
       above: { required: true, selector: { number: { mode: 'box' } } },
@@ -5764,9 +7043,11 @@ const SENSORS_SCHEMA = INFO_SCHEMA.concat([
       decimals: { selector: { number: { min: 0, max: 4, step: 1, mode: 'box' } } },
       hour_24: { selector: { boolean: {} } },
       show_seconds: { selector: { boolean: {} } },
+      tap_action: { selector: { ui_action: { default_action: 'more-info' } } },
     }, 'name', 'entity'),
   },
   { name: 'show_icons', selector: { boolean: {} } },
+  { name: 'tap_action', selector: { ui_action: { default_action: 'more-info' } } },
   GRAPH_LONG_PRESS,
 ]);
 
@@ -5776,6 +7057,8 @@ const STATUS_SCHEMA = INFO_SCHEMA.concat([
       name: { selector: { text: {} } },
       icon: { selector: { icon: {} } },
       problem_when: { selector: { text: { multiple: true } } },
+      color: { selector: { text: {} } },
+      background: { selector: { text: {} } },
     }), 'name', 'entity'),
   },
   {
@@ -5788,7 +7071,12 @@ const STATUS_SCHEMA = INFO_SCHEMA.concat([
 ]);
 
 const WEATHER_SCHEMA = INFO_SCHEMA.concat([
-  { name: 'show_forecast', selector: { boolean: {} } },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'show_current', selector: { boolean: {} } },
+      { name: 'show_forecast', selector: { boolean: {} } },
+    ],
+  },
   {
     name: '', type: 'grid', schema: [
       {
@@ -5800,6 +7088,31 @@ const WEATHER_SCHEMA = INFO_SCHEMA.concat([
       },
       { name: 'forecast_count', selector: { number: { min: 1, max: 5, step: 1, mode: 'box' } } },
     ],
+  },
+  { name: 'show_precipitation', selector: { boolean: {} } },
+]);
+
+const CALENDAR_SCHEMA = INFO_SCHEMA.concat([
+  {
+    name: 'entities', selector: listOf({
+      entity: { required: true, selector: { entity: { domain: 'calendar' } } },
+      name: { selector: { text: {} } },
+      color: { selector: { text: {} } },
+    }, 'name', 'entity'),
+  },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'days', selector: { number: { min: 1, max: 62, step: 1, mode: 'box' } } },
+      { name: 'max_events', selector: { number: { min: 1, max: 20, step: 1, mode: 'box' } } },
+    ],
+  },
+  { name: 'hour_24', selector: { boolean: {} } },
+  {
+    name: 'colors', selector: listOf({
+      match: { required: true, selector: { text: {} } },
+      color: { selector: { text: {} } },
+      background: { selector: { text: {} } },
+    }, 'match', 'color'),
   },
 ]);
 
@@ -5874,6 +7187,7 @@ const FILL_SCHEMA = [
 ];
 
 const LIGHT_SCHEMA = SHARED_SCHEMA.concat([
+  { name: 'swap_press_actions', selector: { boolean: {} } },
   { name: 'presets', selector: listOf(PRESET_FIELDS.light, 'name', 'brightness_pct') },
   { name: 'follow_color', selector: { boolean: {} } },
 ], FILL_SCHEMA);
@@ -5884,8 +7198,23 @@ const COVER_SCHEMA = SHARED_SCHEMA.concat([
 
 /* The media card is a control card, minus the options that make no sense for
    one: there are no levels to preset by dragging, and no ± step worth a row. */
-const MEDIA_SCHEMA = SHARED_SCHEMA.concat([
+const MEDIA_ACTIONS = { select: { mode: 'dropdown', options: [
+  { value: 'play_pause', label: 'Play / pause' },
+  { value: 'sheet', label: 'Full-screen control' },
+  { value: 'more_info', label: "Home Assistant's dialog" },
+  { value: 'none', label: 'Nothing' },
+] } };
+
+const MEDIA_SCHEMA = SHARED_SCHEMA.map((row) => (
+  row.type === 'grid' && row.schema.some((f) => f.name === 'long_press')
+    ? Object.assign({}, row, {
+      schema: row.schema.map((f) => (
+        f.name === 'long_press' ? { name: 'long_press', selector: MEDIA_ACTIONS } : f)),
+    })
+    : row
+)).concat([
   { name: 'presets', selector: listOf(PRESET_FIELDS.media, 'name', 'source') },
+  { name: 'tap', selector: MEDIA_ACTIONS },
   {
     name: '', type: 'grid', schema: [
       { name: 'show_art', selector: { boolean: {} } },
@@ -5938,6 +7267,7 @@ const BUTTON_SCHEMA = [
       color_attribute: { selector: { text: {} } },
       color_entity: { selector: { entity: {} } },
       long_press: { selector: BUTTON_LONG_PRESS },
+      feedback_ms: { selector: { number: { min: 0, max: 5000, step: 100, mode: 'box' } } },
     }, 'name', 'entity'),
   },
   {
@@ -5991,6 +7321,8 @@ const SWIPE_SCHEMA = [
 ];
 
 const SWITCH_SCHEMA = [
+  { name: 'swap_press_actions', selector: { boolean: {} } },
+  { name: 'detail_entity', selector: { entity: {} } },
   { name: 'title', selector: { text: {} } },
   {
     name: '', type: 'grid', schema: [
@@ -6003,6 +7335,8 @@ const SWITCH_SCHEMA = [
   {
     name: 'switches', selector: listOf({
       entity: { required: true, selector: { entity: { domain: SWITCH_DOMAINS } } },
+      detail_entity: { selector: { entity: {} } },
+      swap_press_actions: { selector: { boolean: {} } },
       name: { selector: { text: {} } },
       icon: { selector: { icon: {} } },
       show_name: { selector: { boolean: {} } },
@@ -6041,7 +7375,8 @@ const ALARM_SCHEMA = [
     name: 'modes', selector: {
       select: {
         multiple: true, mode: 'list',
-        options: ALARM_MODES.map((m) => ({ value: m[0], label: m[1] })),
+        // the editor stays English; m[1] is an I18N key now
+        options: ALARM_MODES.map((m) => ({ value: m[0], label: tr('en', m[1]) })),
       },
     },
   },
@@ -6155,6 +7490,17 @@ class NsPanelWeatherCardEditor extends NsBaseCardEditor {
   static get note() {
     return 'The forecast comes from Home Assistant on its own subscription; ' +
       'turn it off above if the entity has none.';
+  }
+}
+
+class NsPanelCalendarCardEditor extends NsBaseCardEditor {
+  static get cardType() { return 'nspanel-calendar-card'; }
+  static get hasEntityRow() { return false; }
+  static get rows() { return CALENDAR_SCHEMA; }
+  static get note() {
+    return 'Colours: the first rule whose text is found in an event’s title wins ' +
+      '(case is ignored, and a regex works too). Its colour paints the title and ' +
+      'the stripe; a calendar’s own colour only paints the stripe.';
   }
 }
 
@@ -6303,9 +7649,15 @@ class NsPanelCameraCard extends NsInfoCard {
       const dpr = window.devicePixelRatio || 1;
       const w = Math.max(160, Math.round(this.clientWidth * dpr));
       const h = Math.max(120, Math.round(this.clientHeight * dpr));
-      const path = '/api/camera_proxy/' + this._config.entity + '?token=' + (a.access_token || '') +
-        '&width=' + w + '&height=' + h + '&t=' + Date.now();
-      url = this._hass && typeof this._hass.hassUrl === 'function' ? this._hass.hassUrl(path) : path;
+      // entity_picture is HA's own URL for the still, relative to the HA the
+      // page came from - camera_proxy with the camera's short-lived access
+      // token, the same URL HA's picture cards use. Taken as it is rather than
+      // put together here, so no credential is assembled into a request by
+      // this card, and it cannot point anywhere but this HA (#18).
+      const pic = String(a.entity_picture || '');
+      if (pic.indexOf('/api/camera_proxy') !== 0) { this._again(3000); return; }
+      url = pic + (pic.indexOf('?') < 0 ? '?' : '&') +
+        'width=' + w + '&height=' + h + '&t=' + Date.now();
     }
     this._waiting = true;
     if (this._img.src === url) { this._again(this._intervalMs()); return; }
@@ -6320,7 +7672,7 @@ class NsPanelCameraCard extends NsInfoCard {
     this._elLabel.hidden = !show;
     this._elScrim.hidden = !show || this._img.hidden;
     this._elLabel.textContent = this._title();
-    this._elEmptyText.textContent = gone ? 'Camera unavailable' : 'Loading\u2026';
+    this._elEmptyText.textContent = this._t(gone ? 'cameraUnavailable' : 'loading');
     // the first hass is when the camera's token arrives
     if (this._visible && !this._waiting && !this._timer) this._poll();
   }
@@ -6531,6 +7883,7 @@ customElements.define('nspanel-sensors-card', NsPanelSensorsCard);
 customElements.define('nspanel-status-card', NsPanelStatusCard);
 customElements.define('nspanel-weather-card', NsPanelWeatherCard);
 customElements.define('nspanel-clock-card', NsPanelClockCard);
+customElements.define('nspanel-calendar-card', NsPanelCalendarCard);
 customElements.define('nspanel-swipe-card', NsPanelSwipeCard);
 customElements.define('nspanel-camera-card', NsPanelCameraCard);
 customElements.define('nspanel-graph-card', NsPanelGraphCard);
@@ -6551,6 +7904,7 @@ customElements.define('nspanel-status-card-editor', NsPanelStatusCardEditor);
 customElements.define('nspanel-weather-card-editor', NsPanelWeatherCardEditor);
 customElements.define('nspanel-clock-card-editor', NsPanelClockCardEditor);
 customElements.define('nspanel-graph-card-editor', NsPanelGraphCardEditor);
+customElements.define('nspanel-calendar-card-editor', NsPanelCalendarCardEditor);
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -6645,6 +7999,12 @@ window.customCards.push(
     preview: true,
   },
   {
+    type: 'nspanel-calendar-card',
+    name: 'NSPanel Calendar',
+    description: 'What is coming up: bin days, birthdays, appointments, coloured by title.',
+    preview: true,
+  },
+  {
     type: 'nspanel-screensaver',
     name: 'NSPanel Screensaver',
     description: 'Configures the native NSPanel app\'s screensaver. Renders nothing in a browser.',
@@ -6680,6 +8040,7 @@ window.NsPanelCards = {
   NsPanelWeatherCard,
   NsPanelClockCard,
   NsPanelGraphCard,
+  NsPanelCalendarCard,
   NsInfoCard,
   NsPanelLightCardEditor,
   NsPanelCoverCardEditor,
@@ -6696,5 +8057,6 @@ window.NsPanelCards = {
   NsPanelWeatherCardEditor,
   NsPanelClockCardEditor,
   NsPanelGraphCardEditor,
+  NsPanelCalendarCardEditor,
   NsSheet,
 };
