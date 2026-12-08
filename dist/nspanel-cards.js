@@ -51,7 +51,7 @@
  * swiped from somewhere other than that card.
  */
 
-const NSPANEL_VERSION = '0.32.2';
+const NSPANEL_VERSION = '0.32.3';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -4078,6 +4078,26 @@ input.t {
 .ok[disabled] { opacity: .35; }
 `;
 
+/* The keypad and the full-screen graph close themselves after SHEET_TIMEOUT_MS
+   untouched, like the sheet, so nothing is left covering the panel. Every
+   touch (and every key typed into the keypad's text field) starts the count
+   again; a finger held down stops it until it lifts. `open` calls _armAuto
+   once mounted, `close` calls _stopAuto. */
+function bindAutoClose(el) {
+  el._held = 0;
+  el._armAuto = () => {
+    clearTimeout(el._autoTimer);
+    if (el._held > 0 || !el.parentNode) return;
+    el._autoTimer = setTimeout(() => el.close(), SHEET_TIMEOUT_MS);
+  };
+  el._stopAuto = () => { clearTimeout(el._autoTimer); el._held = 0; };
+  el.addEventListener('pointerdown', () => { el._held++; clearTimeout(el._autoTimer); }, true);
+  const lifted = () => { el._held = Math.max(0, el._held - 1); el._armAuto(); };
+  el.addEventListener('pointerup', lifted, true);
+  el.addEventListener('pointercancel', lifted, true);
+  el.addEventListener('input', () => el._armAuto(), true);
+}
+
 class NsKeypad extends HTMLElement {
   constructor() {
     super();
@@ -4114,6 +4134,7 @@ class NsKeypad extends HTMLElement {
     this._input.addEventListener('input', () => this._draw());
     this._input.addEventListener('keydown', (e) => { if (e.key === 'Enter') this._submit(); });
     this._ok.addEventListener('click', () => this._submit());
+    bindAutoClose(this);
   }
 
   /* opts: {title, hint, lang, accent, text, onSubmit(code) -> Promise<bool>} */
@@ -4137,6 +4158,8 @@ class NsKeypad extends HTMLElement {
       this.style.position = host === document.body ? 'fixed' : 'absolute';
       host.appendChild(this);
     }
+    this._held = 0;
+    this._armAuto();
     requestAnimationFrame(() => {
       this._scrim.classList.add('in');
       this._wrap.classList.add('in');
@@ -4145,6 +4168,7 @@ class NsKeypad extends HTMLElement {
   }
 
   close() {
+    this._stopAuto();
     this._scrim.classList.remove('in');
     this._wrap.classList.remove('in');
     setTimeout(() => { if (this.parentNode) this.parentNode.removeChild(this); }, 200);
@@ -5829,6 +5853,10 @@ class NsGraphView extends HTMLElement {
 
   ownedBy(card) { return this._owner === card; }
 
+  connectedCallback() {
+    if (!this._autoBound) { this._autoBound = true; bindAutoClose(this); }
+  }
+
   /* opts: {items: [{entity, name, unit, decimals, color}], title, hours, band,
      accent, owner, hass}. One item reads as the big value with its high and
      low; several as a value per line, in the line's colour. */
@@ -5861,6 +5889,8 @@ class NsGraphView extends HTMLElement {
     });
     const host = (window.NsPanelCards && window.NsPanelCards.sheetHost) || document.body;
     if (this.parentNode !== host) host.appendChild(this);
+    this._held = 0;
+    this._armAuto();
     requestAnimationFrame(() => this.classList.add('in'));
     this._setHours(GRAPH_RANGES.some((r) => r[0] === opts.hours) ? opts.hours : 24);
   }
@@ -5934,6 +5964,7 @@ class NsGraphView extends HTMLElement {
   }
 
   close() {
+    this._stopAuto();
     this._owner = null;
     this._ask = (this._ask || 0) + 1;
     this.classList.remove('in');

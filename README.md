@@ -132,7 +132,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.32.2`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.32.3`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -838,7 +838,8 @@ When the alarm wants a code (`code_format` is set: always to disarm, and to arm 
 `code_arm_required` is false) the button opens a full-screen keypad: masked dots, 3×4 keys,
 one confirm button named after the action. A refused code — Home Assistant rejects the
 service call — says "Wrong code", clears, and leaves the keypad open. A text-format code
-gets a text field instead.
+gets a text field instead. The X or a tap outside closes the keypad, and so do 30 seconds
+without a touch.
 
 A mode listed in `modes` that the alarm does not support (by `supported_features`) is
 hidden rather than drawn dead.
@@ -1054,7 +1055,7 @@ Plus `title`, `height`, `accent`, `radius` and `more_info` (tap) as on every inf
 
 **Long-press for a graph.** Holding the graph card, a sensor card or one reading of a sensors
 card for half a second opens the same graph full-screen, with 6 h, 24 h, 3 d and 7 d to pick
-from; the X or a tap outside closes it. `long_press: none` on any of the three turns it off.
+from; the X or a tap outside closes it, and it closes itself after 30 seconds untouched. `long_press: none` on any of the three turns it off.
 In the native app, which has no more-info dialog, a **tap** on these cards opens the same graph
 (HA's more-info would have shown the history too); `more_info: false` turns that off.
 
